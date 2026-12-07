@@ -11,7 +11,7 @@ export function TopBar() {
   const toast = useToast();
 
   return (
-    <div className="border-b border-slate-200 bg-white/70 backdrop-blur print:hidden">
+    <div className="relative z-30 border-b border-slate-200 bg-white/70 backdrop-blur print:hidden">
       <div className="mx-auto flex h-14 w-full max-w-[1600px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
         <SchoolMenu />
         <div className="flex items-center gap-3">

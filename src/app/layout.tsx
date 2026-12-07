@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import { AppShell } from "@/components/app-shell";
+import { AppShell, ConnectedAppShell } from "@/components/app-shell";
 import { StoreProvider } from "@/lib/store";
 import { ToastProvider } from "@/components/ui/toast";
 import { TopBar } from "@/components/top-bar";
@@ -21,14 +21,20 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="min-h-full">
         <ToastProvider>
-          <AppShell>
-            <Suspense fallback={<LoadingScreen />}>
-              <StoreProvider>
+          <Suspense
+            fallback={
+              <AppShell>
+                <LoadingScreen />
+              </AppShell>
+            }
+          >
+            <StoreProvider>
+              <ConnectedAppShell>
                 <TopBar />
                 <main className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8">{children}</main>
-              </StoreProvider>
-            </Suspense>
-          </AppShell>
+              </ConnectedAppShell>
+            </StoreProvider>
+          </Suspense>
         </ToastProvider>
       </body>
     </html>

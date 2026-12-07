@@ -159,10 +159,16 @@ export function groupSchema(existing: Group[], subjects: Subject[], teachers: Te
 }
 export type GroupInput = z.infer<ReturnType<typeof groupSchema>>;
 
+// ---------------- School ----------------
+export const schoolNameSchema = z
+  .string()
+  .trim()
+  .min(2, "School name must have at least 2 characters")
+  .max(80, "School name must have at most 80 characters");
+
 // ---------------- Time settings ----------------
 export const timeConfigSchema = z
   .object({
-    schoolName: z.string().trim().min(2, "School name must have at least 2 characters").max(80),
     days: z.array(z.number().int().min(0).max(6)).min(1, "Select at least one school day"),
     startTime: z.string().regex(TIME_RE, "Use HH:MM"),
     periodsPerDay: z.number({ error: "Enter a number" }).int().min(1, "At least 1").max(14, "At most 14"),

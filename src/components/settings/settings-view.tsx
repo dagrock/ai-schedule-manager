@@ -27,7 +27,6 @@ export function SettingsView() {
 
   const form = useForm(
     {
-      schoolName: data.settings.schoolName,
       days: t.days,
       startTime: t.startTime,
       periodsPerDay: t.periodsPerDay,
@@ -53,7 +52,6 @@ export function SettingsView() {
   const dirty =
     JSON.stringify({ ...v, recesses }) !==
     JSON.stringify({
-      schoolName: data.settings.schoolName,
       days: t.days,
       startTime: t.startTime,
       periodsPerDay: t.periodsPerDay,
@@ -67,7 +65,7 @@ export function SettingsView() {
     dispatch({
       type: "setSettings",
       settings: {
-        schoolName: d.schoolName,
+        ...data.settings,
         time: { ...d, days: sortedDays(d.days), recesses: recesses.filter((r) => r.afterPeriod < d.periodsPerDay) },
       },
     });
@@ -125,9 +123,6 @@ export function SettingsView() {
         <div className="flex flex-col gap-6">
           <Card className="p-5">
             <form id="settings-form" onSubmit={submit} noValidate className="flex flex-col gap-5">
-              <Field label="School name" required error={form.error("schoolName")} htmlFor="st-name">
-                <Input id="st-name" value={v.schoolName} onChange={(e) => form.set("schoolName", e.target.value)} onBlur={() => form.blur("schoolName")} invalid={!!form.error("schoolName")} />
-              </Field>
               <Field label="School days" required error={form.error("days")}>
                 <div className="flex flex-wrap gap-2">
                   {DAY_SHORT.map((name, d) => {

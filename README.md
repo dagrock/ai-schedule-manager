@@ -27,6 +27,7 @@ npm run build && npm start
 | **Subjects** | Add, edit and delete subjects (name, code, color). Import many at once from CSV, with a per-row validation preview. |
 | **Teachers** | Name, email and the subjects they teach (one or more). Each teacher is full time (with a max hours limit) or part time (contracted hours, working days and a time window). |
 | **Grades & Groups** | Add a whole grade with N groups in one step, optionally copying a curriculum. Each group lists subjects × hours per week, with an optional fixed teacher (otherwise the teacher is chosen automatically). |
+| **School menu** | The school name in the header (on every page) opens a menu with the name and a **Configuration** option to rename the school. The sidebar shows the same name. |
 | **School Day** | Days, start time, number and length of periods, passing time between classes, recesses and breaks, with a live timeline preview. Also backup export/import, the demo loader and a full reset. |
 | **Schedule** | Generate, regenerate and keep several **options**. Drag lessons onto any slot (they snap to it), or to and from the *Unplaced* tray. Drag breaks to move them between periods. Undo and redo. View by group or by teacher. |
 | **Conflicts** | Marked in red, with a list in the Issues panel: group overlap, teacher double-booked, teacher outside availability, unqualified teacher, missing teacher. While you drag, free slots turn green and conflicting slots turn red. |
@@ -59,7 +60,8 @@ npm run build && npm start
 12. **Persistence:** reload the page and everything is still there. Edits save automatically ("All changes saved" in the top bar), and the **Save** button forces a save. Open two tabs and they stay in sync.
 13. **Change data after generating** (for example, edit a group). A banner says the schedule is out of date and offers Regenerate.
 14. **Mobile:** narrow the window. The sidebar becomes a menu, and the grid scrolls sideways. On touch screens, press and hold a lesson to drag it.
-15. **School Day → Export backup** downloads a JSON file. **Import backup** restores it.
+15. **School menu:** click the school name in the header → **Configuration**, type a new name and press **Save**. The header, sidebar and dashboard update, and the name persists after a reload. A name shorter than 2 characters is rejected.
+16. **School Day → Export backup** downloads a JSON file. **Import backup** restores it.
 
 ## Project structure
 

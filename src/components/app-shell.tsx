@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { BookOpen, CalendarDays, GraduationCap, LayoutDashboard, Menu, Settings, Users, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useStore } from "@/lib/store";
 
 export const NAV = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -15,15 +16,15 @@ export const NAV = [
   { href: "/settings", label: "School Day", icon: Settings },
 ] as const;
 
-function Logo() {
+function Logo({ schoolName }: { schoolName?: string }) {
   return (
     <Link href="/" className="flex items-center gap-2.5">
       <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-500/30">
         <CalendarDays className="h-5 w-5" />
       </div>
-      <div className="leading-tight">
+      <div className="min-w-0 leading-tight">
         <p className="text-sm font-semibold text-slate-900">Timetable</p>
-        <p className="text-xs text-slate-500">School Scheduler</p>
+        <p className="truncate text-xs text-slate-500">{schoolName ?? "School Scheduler"}</p>
       </div>
     </Link>
   );
@@ -55,14 +56,14 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({ children, schoolName }: { children: React.ReactNode; schoolName?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="flex min-h-dvh">
       {/* Desktop sidebar */}
       <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-slate-200 bg-white px-4 py-5 lg:flex print:hidden">
         <div className="px-2 pb-6">
-          <Logo />
+          <Logo schoolName={schoolName} />
         </div>
         <NavLinks />
         <div className="mt-auto rounded-xl bg-slate-50 p-3 text-xs text-slate-500">
@@ -76,7 +77,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="animate-fade-in absolute inset-0 bg-slate-900/40" onClick={() => setOpen(false)} />
           <aside className="absolute inset-y-0 left-0 flex w-72 flex-col bg-white px-4 py-5 shadow-xl">
             <div className="flex items-center justify-between px-2 pb-6">
-              <Logo />
+              <Logo schoolName={schoolName} />
               <button onClick={() => setOpen(false)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Close menu">
                 <X className="h-5 w-5" />
               </button>
@@ -91,10 +92,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button onClick={() => setOpen(true)} className="rounded-lg p-2 text-slate-600 hover:bg-slate-100" aria-label="Open menu">
             <Menu className="h-5 w-5" />
           </button>
-          <Logo />
+          <Logo schoolName={schoolName} />
         </div>
         {children}
       </div>
     </div>
   );
+}
+
+/** AppShell wired to the store, so the sidebar shows the configured school name. */
+export function ConnectedAppShell({ children }: { children: React.ReactNode }) {
+  const { data } = useStore();
+  return <AppShell schoolName={data.settings.schoolName}>{children}</AppShell>;
 }

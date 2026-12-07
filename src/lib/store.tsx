@@ -8,6 +8,7 @@ import { STORAGE_KEY, loadData, migrate, saveData } from "./storage";
 type Action =
   | { type: "replaceAll"; data: AppData }
   | { type: "setSettings"; settings: SchoolSettings }
+  | { type: "setSchoolName"; name: string }
   | { type: "upsertSubject"; subject: Subject }
   | { type: "addSubjects"; subjects: Subject[] }
   | { type: "deleteSubject"; id: ID }
@@ -34,6 +35,8 @@ function reducer(state: AppData, a: Action): AppData {
       return a.data;
     case "setSettings":
       return { ...state, settings: a.settings };
+    case "setSchoolName":
+      return { ...state, settings: { ...state.settings, schoolName: a.name } };
     case "upsertSubject":
       return { ...state, subjects: upsert(state.subjects, a.subject) };
     case "addSubjects":

@@ -1,0 +1,637 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  MeasuringStrategy,
+  PointerSensor,
+  TouchSensor,
+  pointerWithin,
+  rectIntersection,
+  useSensor,
+  useSensors,
+  type CollisionDetection,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import {
+  AlertTriangle,
+  CalendarPlus,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Coffee,
+  Copy,
+  Pencil,
+  Redo2,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  Undo2,
+  Wand2,
+} from "lucide-react";
+import { useLookups, useStore } from "@/lib/store";
+import type { Lesson, Recess, Schedule } from "@/lib/types";
+import { computeConflicts, isPlaced, teacherPlacedHours } from "@/lib/conflicts";
+import { scheduleStats, slotStatuses, type SlotStatus } from "@/lib/schedule-helpers";
+import { isTeacherAvailable, sourceHashOf } from "@/lib/scheduler";
+import { DAY_SHORT, periodTimes } from "@/lib/time";
+import { sortGroups, type ViewMode } from "@/lib/export";
+import { useGenerator } from "@/lib/use-generator";
+import { Badge, Button, Card, Field, Input, PageHeader, Select, Spinner } from "@/components/ui/primitives";
+import { Modal, useConfirm } from "@/components/ui/modal";
+import { useToast } from "@/components/ui/toast";
+import { RecessDialog } from "@/components/recess-dialog";
+import { cn, uid } from "@/lib/utils";
+import { ScheduleGrid, UnplacedTray } from "./schedule-grid";
+import { LessonCardView } from "./lesson-card";
+import { LessonDialog } from "./lesson-dialog";
+import { SidePanels } from "./side-panels";
+import { ExportMenu } from "./export-menu";
+
+const collision: CollisionDetection = (args) => {
+  const hits = pointerWithin(args);
+  return hits.length ? hits : rectIntersection(args);
+};
+
+type DragState = { type: "lesson"; lesson: Lesson; status: Map<string, SlotStatus> } | { type: "recess"; recess: Recess } | null;
+
+export function ScheduleView() {
+  const { data, dispatch } = useStore();
+  const { subjectById, teacherById, groupById } = useLookups();
+  const toast = useToast();
+  const { confirm, dialog } = useConfirm();
+  const { generate, generating, canGenerate } = useGenerator();
+
+  const schedule = data.schedules.find((s) => s.id === data.activeScheduleId) ?? data.schedules[0] ?? null;
+  const groups = useMemo(() => sortGroups(data.groups), [data.groups]);
+  const teachers = useMemo(() => [...data.teachers].sort((a, b) => a.name.localeCompare(b.name)), [data.teachers]);
+
+  const [mode, setMode] = useState<ViewMode>("group");
+  const [entityId, setEntityId] = useState<string | null>(null);
+  const [drag, setDrag] = useState<DragState>(null);
+  const [lessonDialog, setLessonDialog] = useState<Lesson | null>(null);
+  const [recessDialog, setRecessDialog] = useState<Recess | "new" | null>(null);
+  const [renaming, setRenaming] = useState(false);
+
+  const entities = mode === "group" ? groups.map((g) => ({ id: g.id, label: `${g.grade} ${g.name}` })) : teachers.map((t) => ({ id: t.id, label: t.name }));
+  const currentId = entities.some((e) => e.id === entityId) ? entityId : entities[0]?.id ?? null;
+  const currentIndex = entities.findIndex((e) => e.id === currentId);
+  const currentLabel = entities[currentIndex]?.label ?? "";
+
+  // ---------- Undo / redo ----------
+  // History is scoped to the active option; switching options starts a fresh history.
+  const [hist, setHist] = useState<{ id: string | null; past: Schedule[]; future: Schedule[] }>({ id: null, past: [], future: [] });
+  const h = schedule && hist.id === schedule.id ? hist : { id: schedule?.id ?? null, past: [] as Schedule[], future: [] as Schedule[] };
+
+  const commit = useCallback(
+    (next: Schedule) => {
+      if (!schedule) return;
+      setHist({ id: schedule.id, past: [...h.past.slice(-49), schedule], future: [] });
+      dispatch({ type: "upsertSchedule", schedule: { ...next, updatedAt: Date.now() } });
+    },
+    [schedule, dispatch, h.past],
+  );
+  const undo = useCallback(() => {
+    const prev = h.past.at(-1);
+    if (!prev || !schedule) return;
+    setHist({ id: schedule.id, past: h.past.slice(0, -1), future: [...h.future, schedule] });
+    dispatch({ type: "upsertSchedule", schedule: prev });
+  }, [schedule, dispatch, h.past, h.future]);
+  const redo = useCallback(() => {
+    const next = h.future.at(-1);
+    if (!next || !schedule) return;
+    setHist({ id: schedule.id, past: [...h.past, schedule], future: h.future.slice(0, -1) });
+    dispatch({ type: "upsertSchedule", schedule: next });
+  }, [schedule, dispatch, h.past, h.future]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (el.closest("input, textarea, select, dialog[open]")) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undo, redo]);
+
+  // ---------- Derived ----------
+  const ctx = useMemo(() => ({ subjects: data.subjects, teachers: data.teachers, groups: data.groups }), [data.subjects, data.teachers, data.groups]);
+  const report = useMemo(() => (schedule ? computeConflicts(schedule, ctx) : null), [schedule, ctx]);
+  const placedHours = useMemo(() => (schedule ? teacherPlacedHours(schedule) : new Map<string, number>()), [schedule]);
+  const allStats = useMemo(() => new Map(data.schedules.map((s) => [s.id, scheduleStats(s, ctx)])), [data.schedules, ctx]);
+  const stats = schedule ? allStats.get(schedule.id)! : null;
+  const outdated = schedule ? schedule.sourceHash !== sourceHashOf(data.subjects, data.teachers, data.groups) : false;
+
+  const belongs = (l: Lesson) => (mode === "group" ? l.groupId === currentId : l.teacherId === currentId);
+  const viewLessons = schedule ? schedule.lessons.filter((l) => belongs(l) && isPlaced(l, schedule)) : [];
+  const trayLessons = schedule ? schedule.lessons.filter((l) => belongs(l) && !isPlaced(l, schedule)) : [];
+  const secondary = (l: Lesson) => {
+    if (mode === "group") return l.teacherId ? teacherById.get(l.teacherId)?.name ?? "Deleted teacher" : "No teacher";
+    const g = groupById.get(l.groupId);
+    return g ? `${g.grade} ${g.name}` : "Deleted group";
+  };
+
+  const unavailable = (() => {
+    if (mode !== "teacher" || !schedule || !currentId) return undefined;
+    const t = teacherById.get(currentId);
+    if (!t) return undefined;
+    const times = periodTimes(schedule.time);
+    const s = new Set<string>();
+    for (const d of schedule.time.days)
+      for (let p = 0; p < schedule.time.periodsPerDay; p++) if (!isTeacherAvailable(t, d, p, times)) s.add(`${d}:${p}`);
+    return s;
+  })();
+
+  // ---------- Mutations ----------
+  const updateLesson = (lesson: Lesson) => {
+    if (!schedule) return;
+    commit({ ...schedule, lessons: schedule.lessons.map((l) => (l.id === lesson.id ? lesson : l)) });
+  };
+  const setRecesses = (recesses: Recess[]) => schedule && commit({ ...schedule, time: { ...schedule.time, recesses } });
+
+  // ---------- Drag & drop ----------
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 8 } }),
+    useSensor(KeyboardSensor),
+  );
+
+  const onDragStart = (e: DragStartEvent) => {
+    if (!schedule) return;
+    const d = e.active.data.current as { type: string; lessonId?: string; recessId?: string };
+    if (d.type === "lesson") {
+      const lesson = schedule.lessons.find((l) => l.id === d.lessonId);
+      if (lesson) setDrag({ type: "lesson", lesson, status: slotStatuses(lesson, schedule, data.teachers) });
+    } else if (d.type === "recess") {
+      const recess = schedule.time.recesses.find((r) => r.id === d.recessId);
+      if (recess) setDrag({ type: "recess", recess });
+    }
+  };
+
+  const onDragEnd = (e: DragEndEvent) => {
+    const current = drag;
+    setDrag(null);
+    if (!schedule || !current || !e.over) return;
+    const over = e.over.data.current as { type: string; day?: number; period?: number; after?: number };
+    if (current.type === "lesson") {
+      const l = current.lesson;
+      if (over.type === "cell") {
+        if (l.day === over.day && l.period === over.period) return;
+        updateLesson({ ...l, day: over.day!, period: over.period! });
+        const st = current.status.get(`${over.day}:${over.period}`);
+        if (st && !st.ok) toast.warning("Moved with a conflict", `${st.reasons.join(" · ")} — marked in red.`);
+      } else if (over.type === "tray" && isPlaced(l, schedule)) {
+        updateLesson({ ...l, day: null, period: null });
+        toast.info("Lesson moved to the unplaced tray");
+      }
+    } else if (current.type === "recess" && over.type === "gap") {
+      if (current.recess.afterPeriod === over.after) return;
+      setRecesses(schedule.time.recesses.map((r) => (r.id === current.recess.id ? { ...r, afterPeriod: over.after! } : r)));
+      toast.success(`${current.recess.label} moved`, `Now after period ${over.after}. Class times were updated.`);
+    }
+  };
+
+  // ---------- Options ----------
+  const nextOptionName = () => {
+    const used = new Set(data.schedules.map((s) => s.name));
+    let n = data.schedules.length + 1;
+    while (used.has(`Option ${n}`)) n++;
+    return `Option ${n}`;
+  };
+
+  const createOption = async () => {
+    const { schedule: s, unplaced } = await generate({ name: nextOptionName() });
+    dispatch({ type: "upsertSchedule", schedule: s, activate: true });
+    reportGeneration(s, unplaced, "created");
+  };
+
+  const regenerate = async () => {
+    if (!schedule) return;
+    const ok = await confirm({
+      title: `Regenerate “${schedule.name}” from scratch?`,
+      message: "Manual changes in this option will be replaced, using the current teachers, groups and school day settings. You can undo this.",
+      confirmLabel: "Regenerate",
+    });
+    if (!ok) return;
+    const { schedule: s, unplaced } = await generate({ name: schedule.name, base: schedule });
+    commit(s);
+    reportGeneration(s, unplaced, "regenerated");
+  };
+
+  const reportGeneration = (s: Schedule, unplaced: number, verb: string) => {
+    const c = computeConflicts(s, ctx).conflicts.length;
+    if (unplaced || c) toast.warning(`${s.name} ${verb}`, `${unplaced} unplaced lesson(s), ${c} conflict(s). See the Issues panel.`);
+    else toast.success(`${s.name} ${verb}`, `${s.lessons.length} lessons placed without conflicts.`);
+  };
+
+  const duplicate = () => {
+    if (!schedule) return;
+    const copy: Schedule = { ...structuredClone(schedule), id: uid("sch"), name: `${schedule.name} (copy)`, createdAt: Date.now(), updatedAt: Date.now() };
+    dispatch({ type: "upsertSchedule", schedule: copy, activate: true });
+    toast.success("Option duplicated", copy.name);
+  };
+
+  const remove = async () => {
+    if (!schedule) return;
+    const ok = await confirm({ title: `Delete “${schedule.name}”?`, danger: true, confirmLabel: "Delete option", message: "This schedule option and its manual changes will be permanently deleted." });
+    if (!ok) return;
+    dispatch({ type: "deleteSchedule", id: schedule.id });
+    toast.success("Option deleted", schedule.name);
+  };
+
+  const jumpTo = (l: Lesson) => {
+    if (mode === "teacher" && l.teacherId) setEntityId(l.teacherId);
+    else {
+      setMode("group");
+      setEntityId(l.groupId);
+    }
+  };
+
+  // ---------- Empty states ----------
+  if (!canGenerate && !schedule) return <SetupChecklist />;
+
+  if (!schedule)
+    return (
+      <>
+        <PageHeader title="Schedule" description="Generate a conflict-free timetable for every group." />
+        <Card className="flex flex-col items-center px-6 py-16 text-center">
+          <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-lg shadow-indigo-500/30">
+            <Wand2 className="h-7 w-7" />
+          </div>
+          <h2 className="text-lg font-semibold text-slate-900">Ready to generate</h2>
+          <p className="mt-1 max-w-md text-sm text-slate-500">
+            {data.groups.length} groups, {data.teachers.length} teachers and {data.subjects.length} subjects. The generator avoids overlaps, respects
+            availability and fills part-time contracts first.
+          </p>
+          <Button className="mt-6" onClick={createOption} loading={generating}>
+            {!generating && <Sparkles className="h-4 w-4" />} {generating ? "Generating…" : "Generate schedule"}
+          </Button>
+        </Card>
+      </>
+    );
+
+  return (
+    <>
+      <PageHeader
+        title="Schedule"
+        description="Drag lessons to move them — they snap to a slot. Drag the handle on a break to move it between periods."
+        actions={
+          <>
+            <Button variant="outline" onClick={regenerate} disabled={generating || !canGenerate}>
+              <RefreshCw className={cn("h-4 w-4", generating && "animate-spin")} /> Regenerate
+            </Button>
+            <Button variant="outline" onClick={createOption} disabled={generating || !canGenerate}>
+              <CalendarPlus className="h-4 w-4" /> New option
+            </Button>
+            <ExportMenu ctx={{ schedule, ...ctx, schoolName: data.settings.schoolName }} mode={mode} entityId={currentId} entityLabel={currentLabel} />
+          </>
+        }
+      />
+
+      {/* Options */}
+      <div className="scroll-thin mb-4 flex gap-2 overflow-x-auto pb-1">
+        {data.schedules.map((s) => {
+          const st = allStats.get(s.id)!;
+          const active = s.id === schedule.id;
+          const clean = st.conflicts === 0 && st.unplaced === 0;
+          return (
+            <button
+              key={s.id}
+              onClick={() => dispatch({ type: "setActiveSchedule", id: s.id })}
+              className={cn(
+                "flex shrink-0 flex-col items-start rounded-xl border px-4 py-2.5 text-left transition-all",
+                active ? "border-indigo-300 bg-white shadow-md ring-2 ring-indigo-100" : "border-slate-200 bg-white/60 hover:bg-white",
+              )}
+            >
+              <span className={cn("text-sm font-semibold", active ? "text-indigo-700" : "text-slate-700")}>{s.name}</span>
+              <span className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-500">
+                {clean ? (
+                  <span className="flex items-center gap-1 text-emerald-600">
+                    <CheckCircle2 className="h-3 w-3" /> No conflicts
+                  </span>
+                ) : (
+                  <span className="flex items-center gap-1 text-red-600">
+                    <AlertTriangle className="h-3 w-3" /> {st.conflicts} conflicts · {st.unplaced} unplaced
+                  </span>
+                )}
+                <span>· {st.groupGaps} gaps</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {outdated && (
+        <div className="mb-4 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 sm:flex-row sm:items-center">
+          <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600" />
+          <p className="flex-1 text-sm text-amber-800">
+            Subjects, teachers or groups changed since <b>{schedule.name}</b> was generated. Regenerate to include the changes, or keep editing manually.
+          </p>
+          <Button size="sm" variant="outline" onClick={regenerate} disabled={!canGenerate}>
+            <RefreshCw className="h-4 w-4" /> Regenerate
+          </Button>
+        </div>
+      )}
+
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <Card className="relative p-4">
+            {/* Toolbar */}
+            <div className="mb-4 flex flex-col gap-3 2xl:flex-row 2xl:items-center 2xl:justify-between">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex rounded-lg bg-slate-100 p-1" role="tablist" aria-label="View by">
+                  {(["group", "teacher"] as const).map((m) => (
+                    <button
+                      key={m}
+                      role="tab"
+                      aria-selected={mode === m}
+                      onClick={() => {
+                        setMode(m);
+                        setEntityId(null);
+                      }}
+                      className={cn("rounded-md px-3 py-1.5 text-sm font-medium capitalize", mode === m ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700")}
+                    >
+                      By {m}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1">
+                  <Button variant="ghost" size="icon" disabled={currentIndex <= 0} onClick={() => setEntityId(entities[currentIndex - 1].id)} aria-label="Previous">
+                    <ChevronLeft className="h-4 w-4" />
+                  </Button>
+                  <Select value={currentId ?? ""} onChange={(e) => setEntityId(e.target.value)} className="w-52" aria-label={mode === "group" ? "Group" : "Teacher"}>
+                    {entities.map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.label}
+                      </option>
+                    ))}
+                  </Select>
+                  <Button variant="ghost" size="icon" disabled={currentIndex >= entities.length - 1} onClick={() => setEntityId(entities[currentIndex + 1].id)} aria-label="Next">
+                    <ChevronRight className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                <Button variant="ghost" size="icon" onClick={undo} disabled={!h.past.length} aria-label="Undo" title="Undo (Ctrl/⌘+Z)">
+                  <Undo2 className="h-4 w-4" />
+                </Button>
+                <Button variant="ghost" size="icon" onClick={redo} disabled={!h.future.length} aria-label="Redo" title="Redo (Ctrl/⌘+Shift+Z)">
+                  <Redo2 className="h-4 w-4" />
+                </Button>
+                <span className="mx-1 h-6 w-px bg-slate-200" />
+                <Button variant="ghost" size="sm" onClick={() => setRecessDialog("new")} disabled={schedule.time.periodsPerDay < 2} aria-label="Add break">
+                  <Coffee className="h-4 w-4" /> <span className="hidden sm:inline">Add break</span>
+                </Button>
+                <Button variant="ghost" size="icon" onClick={() => setRenaming(true)} aria-label="Rename option" title="Rename option">
+                  <Pencil className="h-4 w-4" />
+                </Button>
+                <Button variant="ghost" size="icon" onClick={duplicate} aria-label="Duplicate option" title="Duplicate option">
+                  <Copy className="h-4 w-4" />
+                </Button>
+                <Button variant="ghost" size="icon" onClick={remove} aria-label="Delete option" title="Delete option" className="hover:text-red-600">
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+
+            {/* Stats */}
+            {stats && (
+              <div className="mb-4 flex flex-wrap gap-2">
+                <Badge tone="indigo">
+                  {stats.placed}/{stats.total} lessons placed
+                </Badge>
+                <Badge tone={stats.conflicts ? "red" : "green"}>{stats.conflicts} conflicts</Badge>
+                {stats.unplaced > 0 && <Badge tone="amber">{stats.unplaced} unplaced</Badge>}
+                {stats.partTimeShort > 0 && <Badge tone="amber">{stats.partTimeShort} part-timer(s) short of hours</Badge>}
+                {mode === "teacher" && currentId && teacherById.get(currentId) && (
+                  <Badge>
+                    {placedHours.get(currentId) ?? 0}/{teacherById.get(currentId)!.weeklyHours} h this week
+                    {teacherById.get(currentId)!.employment === "part-time" &&
+                      ` · ${teacherById.get(currentId)!.availability.days.map((d) => DAY_SHORT[d]).join(" ")}`}
+                  </Badge>
+                )}
+              </div>
+            )}
+
+            <DndContext
+              sensors={sensors}
+              collisionDetection={collision}
+              measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
+              onDragStart={onDragStart}
+              onDragEnd={onDragEnd}
+              onDragCancel={() => setDrag(null)}
+            >
+              {currentId ? (
+                <ScheduleGrid
+                  schedule={schedule}
+                  lessons={viewLessons}
+                  subjectById={subjectById}
+                  secondary={secondary}
+                  conflictsByLesson={report!.byLesson}
+                  dragStatus={drag?.type === "lesson" ? drag.status : null}
+                  draggingRecess={drag?.type === "recess"}
+                  unavailable={unavailable}
+                  onLessonClick={setLessonDialog}
+                  onRecessClick={setRecessDialog}
+                />
+              ) : (
+                <p className="py-10 text-center text-sm text-slate-500">Nothing to show — add {mode === "group" ? "groups" : "teachers"} first.</p>
+              )}
+              <div className="mt-4">
+                <UnplacedTray lessons={trayLessons} subjectById={subjectById} secondary={secondary} onLessonClick={setLessonDialog} active={drag?.type === "lesson"} />
+              </div>
+              <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>
+                {drag?.type === "lesson" ? (
+                  <div className="h-16 w-40">
+                    <LessonCardView lesson={drag.lesson} subject={subjectById.get(drag.lesson.subjectId)} secondary={secondary(drag.lesson)} overlay />
+                  </div>
+                ) : drag?.type === "recess" ? (
+                  <div className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-100 px-3 py-2 text-sm font-medium text-amber-800 shadow-xl">
+                    <Coffee className="h-4 w-4" /> {drag.recess.label}
+                  </div>
+                ) : null}
+              </DragOverlay>
+            </DndContext>
+
+            {generating && (
+              <div className="animate-fade-in absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 rounded-2xl bg-white/80 backdrop-blur-sm">
+                <Spinner className="h-8 w-8" />
+                <p className="text-sm font-medium text-slate-700">Generating schedule…</p>
+              </div>
+            )}
+          </Card>
+
+          <Legend />
+        </div>
+
+        <div className="xl:sticky xl:top-4 xl:self-start">
+          <SidePanels schedule={schedule} conflicts={report!.conflicts} teachers={data.teachers} placedHours={placedHours} onJump={jumpTo} />
+        </div>
+      </div>
+
+      {lessonDialog && (
+        <LessonDialog
+          key={lessonDialog.id}
+          lesson={lessonDialog}
+          schedule={schedule}
+          conflicts={report!.byLesson.get(lessonDialog.id) ?? []}
+          onClose={() => setLessonDialog(null)}
+          onApply={(l) => {
+            updateLesson(l);
+            toast.success("Lesson updated");
+          }}
+        />
+      )}
+      <RecessDialog
+        key={recessDialog === "new" ? "new" : recessDialog?.id ?? "closed"}
+        open={recessDialog !== null}
+        recess={recessDialog === "new" ? null : recessDialog}
+        periodsPerDay={schedule.time.periodsPerDay}
+        onClose={() => setRecessDialog(null)}
+        onSave={(r) => {
+          const exists = schedule.time.recesses.some((x) => x.id === r.id);
+          setRecesses(exists ? schedule.time.recesses.map((x) => (x.id === r.id ? r : x)) : [...schedule.time.recesses, r]);
+          toast.success(exists ? "Break updated" : "Break added", "Class times were recalculated.");
+        }}
+        onDelete={(id) => {
+          setRecesses(schedule.time.recesses.filter((r) => r.id !== id));
+          toast.success("Break removed");
+        }}
+      />
+      {renaming && (
+        <RenameDialog
+          name={schedule.name}
+          taken={data.schedules.filter((s) => s.id !== schedule.id).map((s) => s.name)}
+          onClose={() => setRenaming(false)}
+          onSave={(name) => {
+            commit({ ...schedule, name });
+            toast.success("Option renamed", name);
+          }}
+        />
+      )}
+      {dialog}
+    </>
+  );
+}
+
+function Legend() {
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1 text-xs text-slate-500">
+      <span className="flex items-center gap-1.5">
+        <span className="h-3 w-3 rounded border border-emerald-300 bg-emerald-100" /> Free slot while dragging
+      </span>
+      <span className="flex items-center gap-1.5">
+        <span className="h-3 w-3 rounded border border-red-200 bg-red-100" /> Would create a conflict
+      </span>
+      <span className="flex items-center gap-1.5">
+        <span className="h-3 w-3 rounded ring-2 ring-red-500" /> Lesson in conflict
+      </span>
+      <span className="flex items-center gap-1.5">
+        <span className="unavailable-stripes h-3 w-3 rounded border border-slate-200" /> Teacher unavailable
+      </span>
+      <span className="ml-auto hidden md:inline">Tip: Ctrl/⌘+Z to undo · on touch screens, press and hold to drag</span>
+    </div>
+  );
+}
+
+function RenameDialog({ name, taken, onClose, onSave }: { name: string; taken: string[]; onClose: () => void; onSave: (n: string) => void }) {
+  const [value, setValue] = useState(name);
+  const trimmed = value.trim();
+  const error = !trimmed
+    ? "Name is required"
+    : trimmed.length > 40
+      ? "40 characters max"
+      : taken.some((t) => t.toLowerCase() === trimmed.toLowerCase())
+        ? "Another option already has this name"
+        : null;
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (error) return;
+    onSave(trimmed);
+    onClose();
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      size="sm"
+      title="Rename option"
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" form="rename-form" disabled={!!error}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <form id="rename-form" onSubmit={submit}>
+        <Field label="Name" error={error ?? undefined} htmlFor="rn">
+          <Input id="rn" autoFocus value={value} onChange={(e) => setValue(e.target.value)} invalid={!!error} />
+        </Field>
+      </form>
+    </Modal>
+  );
+}
+
+function SetupChecklist() {
+  const { data } = useStore();
+  const steps = [
+    { done: data.subjects.length > 0, label: "Add subjects", href: "/subjects", detail: `${data.subjects.length} added` },
+    { done: data.teachers.length > 0, label: "Add teachers", href: "/teachers", detail: `${data.teachers.length} added` },
+    {
+      done: data.groups.some((g) => g.curriculum.length > 0),
+      label: "Create groups with a curriculum",
+      href: "/groups",
+      detail: `${data.groups.length} groups`,
+    },
+  ];
+  return (
+    <>
+      <PageHeader title="Schedule" description="A few things are needed before the first schedule can be generated." />
+      <Card className="mx-auto max-w-xl p-6">
+        <ol className="flex flex-col gap-3">
+          {steps.map((s, i) => (
+            <li key={s.href}>
+              <Link href={s.href} className="flex items-center gap-4 rounded-xl border border-slate-200 p-4 hover:bg-slate-50">
+                <span
+                  className={cn(
+                    "flex h-8 w-8 items-center justify-center rounded-full text-sm font-semibold",
+                    s.done ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-500",
+                  )}
+                >
+                  {s.done ? <CheckCircle2 className="h-5 w-5" /> : i + 1}
+                </span>
+                <span className="flex-1">
+                  <span className="block font-medium text-slate-900">{s.label}</span>
+                  <span className="text-xs text-slate-500">{s.detail}</span>
+                </span>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
+              </Link>
+            </li>
+          ))}
+        </ol>
+        <p className="mt-5 text-center text-sm text-slate-500">
+          Just exploring? Load the demo school from the{" "}
+          <Link href="/" className="font-medium text-indigo-600 hover:underline">
+            dashboard
+          </Link>
+          .
+        </p>
+      </Card>
+    </>
+  );
+}

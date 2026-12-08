@@ -14,6 +14,12 @@ npm install
 npm run dev        # http://localhost:3000
 ```
 
+Tests (Vitest):
+
+```bash
+npm test
+```
+
 Production build:
 
 ```bash
@@ -30,6 +36,7 @@ npm run build && npm start
 | **School menu** | The school name in the header (on every page) opens a menu with the name and a **Configuration** option to rename the school. The sidebar shows the same name. |
 | **School Day** | Days, start time, number and length of periods, passing time between classes, recesses and breaks, with a live timeline preview. Also backup export/import, the demo loader and a full reset. |
 | **Schedule** | Generate, regenerate and keep several **options**. Drag lessons onto any slot (they snap to it), or to and from the *Unplaced* tray. Drag breaks to move them between periods. Undo and redo. View by group or by teacher. |
+| **Fixing by hand** | Drop a lesson on another lesson to **swap** them (hold Alt/⌥ to swap directly, or pick *Swap* in the small menu, which also works on touch screens). **Find a free slot** in the lesson details lists every conflict-free slot, best first. **Place all unplaced** on the tray puts every waiting lesson on a free slot without creating conflicts. |
 | **Conflicts** | Marked in red, with a list in the Issues panel: group overlap, teacher double-booked, teacher outside availability, unqualified teacher, missing teacher. While you drag, free slots turn green and conflicting slots turn red. |
 | **Export** | PDF (current or all groups/teachers, in subject colors), CSV grids, and a flat CSV list of every lesson. |
 
@@ -44,24 +51,26 @@ npm run build && npm start
 
 1. **Dashboard → Load demo school.** This loads 10 subjects, 11 teachers (5 part time) and 6 groups.
 2. **Schedule → Generate schedule.** Expect *180/180 lessons placed, 0 conflicts*.
-3. **Drag a lesson** onto another lesson in the same group. While you drag, free cells turn green and conflicting cells turn red. Drop it: both lessons get a red ring and the **Issues** panel lists the overlap. Press **Ctrl/⌘+Z** (or the Undo button) to revert.
-4. **Drag a lesson to the *Unplaced* tray**, then drag it back onto the grid.
-5. **Click a lesson** to open its details. Change the day, period or teacher with dropdowns (this is the touch- and keyboard-friendly way to move lessons).
-6. **Move a break:** drag the ⋮⋮ handle on *Recess* to "Place break after period 1". Class times update. A part-time teacher may now be flagged as unavailable, which is expected because their classes moved.
-7. **Add break** (toolbar), then edit or delete it with the pencil icon on the break row.
-8. **By Teacher** view: pick *Jorge Navarro* (part time). Striped cells show when he is unavailable. The **Teacher hours** tab shows scheduled vs. contracted hours.
-9. **New option** creates another timetable. Switch between options with the chips; each one shows its conflicts and gaps. Rename, duplicate or delete options from the toolbar. **Regenerate** rebuilds the current option from scratch (and can be undone).
-10. **Export** → PDF of all groups, CSV of one teacher, and the CSV list of every lesson.
-11. **Validation:**
+3. **Drag a lesson** onto another lesson in the same group. While you drag, free cells turn green and conflicting cells turn red. Drop it and choose **Move here anyway** in the small menu: both lessons get a red ring and the **Issues** panel lists the overlap. Press **Ctrl/⌘+Z** (or the Undo button) to revert.
+4. **Swap two lessons:** drag a lesson onto another lesson of the same group and drop it. A small menu asks **Swap** or **Move here anyway**. Pick *Swap*: they exchange places (a toast warns if the swap creates a conflict). Now hold **Alt/⌥** while dropping: they swap with no menu. **Ctrl/⌘+Z** undoes the whole swap in one step.
+5. **Drag a lesson to the *Unplaced* tray**, then drag it back onto the grid. Drag 3 lessons to the tray and press **Place all unplaced**: a toast says how many were placed, and the grid stays free of new conflicts. Undo puts them back in the tray.
+6. **Find a free slot:** click a lesson, press **Find a free slot**. The list shows only slots where the group and the teacher are free and the teacher is available, best first, with notes like *Fills a gap* or *Subject already on this day*. Click one: the lesson moves there. Change the teacher in the dialog and the list follows that teacher.
+7. **Click a lesson** to open its details. Change the day, period or teacher with dropdowns (this is the touch- and keyboard-friendly way to move lessons).
+8. **Move a break:** drag the ⋮⋮ handle on *Recess* to "Place break after period 1". Class times update. A part-time teacher may now be flagged as unavailable, which is expected because their classes moved.
+9. **Add break** (toolbar), then edit or delete it with the pencil icon on the break row.
+10. **By Teacher** view: pick *Jorge Navarro* (part time). Striped cells show when he is unavailable. The **Teacher hours** tab shows scheduled vs. contracted hours.
+11. **New option** creates another timetable. Switch between options with the chips; each one shows its conflicts and gaps. Rename, duplicate or delete options from the toolbar. **Regenerate** rebuilds the current option from scratch (and can be undone).
+12. **Export** → PDF of all groups, CSV of one teacher, and the CSV list of every lesson.
+13. **Validation:**
     - Subjects: an empty name, or a duplicate like "Mathematics", is rejected.
     - Teachers: a part-time teacher with 30 h and an 08:00–09:00 window is rejected.
     - Groups: hours above the weekly total are rejected.
     - CSV import: paste `name,code\nBiology,BIO\nMathematics,MAT\nX,TOOLONGCODE`. Only Biology is valid.
-12. **Persistence:** reload the page and everything is still there. Edits save automatically ("All changes saved" in the top bar), and the **Save** button forces a save. Open two tabs and they stay in sync.
-13. **Change data after generating** (for example, edit a group). A banner says the schedule is out of date and offers Regenerate.
-14. **Mobile:** narrow the window. The sidebar becomes a menu, and the grid scrolls sideways. On touch screens, press and hold a lesson to drag it.
-15. **School menu:** click the school name in the header → **Configuration**, type a new name and press **Save**. The header, sidebar and dashboard update, and the name persists after a reload. A name shorter than 2 characters is rejected.
-16. **School Day → Export backup** downloads a JSON file. **Import backup** restores it.
+14. **Persistence:** reload the page and everything is still there. Edits save automatically ("All changes saved" in the top bar), and the **Save** button forces a save. Open two tabs and they stay in sync.
+15. **Change data after generating** (for example, edit a group). A banner says the schedule is out of date and offers Regenerate.
+16. **Mobile:** narrow the window. The sidebar becomes a menu, and the grid scrolls sideways. On touch screens, press and hold a lesson to drag it.
+17. **School menu:** click the school name in the header → **Configuration**, type a new name and press **Save**. The header, sidebar and dashboard update, and the name persists after a reload. A name shorter than 2 characters is rejected.
+18. **School Day → Export backup** downloads a JSON file. **Import backup** restores it.
 
 ## Project structure
 
@@ -76,6 +85,7 @@ src/
     types.ts              # Domain model
     scheduler.ts          # Generator
     conflicts.ts          # Conflict detection
+    slot-finder.ts        # Free slots, swap, place unplaced (tested in slot-finder.test.ts)
     validation.ts         # Zod schemas for every form
     store.tsx             # useReducer + context, debounced autosave, cross-tab sync
     storage.ts            # localStorage adapter (swap for an API later)

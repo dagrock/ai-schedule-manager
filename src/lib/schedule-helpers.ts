@@ -1,6 +1,6 @@
-import type { Group, Lesson, Schedule, Subject, Teacher } from "./types";
+import type { Group, Lesson, Schedule, Subject, Teacher, TimeConfig } from "./types";
 import { isPlaced, computeConflicts } from "./conflicts";
-import { isTeacherAvailable } from "./scheduler";
+import { isTeacherAvailable, settingsHashOf, sourceHashOf } from "./scheduler";
 import { periodTimes, sortedDays } from "./time";
 
 export type SlotStatus = { ok: boolean; reasons: string[] };
@@ -98,3 +98,29 @@ export function subjectTeachers(lessons: Lesson[]): SubjectTeachers[] {
 
 /** True when more than one teacher shares the subject's hours in that group. */
 export const isSplit = (s: SubjectTeachers) => s.teachers.filter((t) => t.teacherId).length > 1;
+
+export interface OutdatedReasons {
+  /** Subjects, teachers or groups changed since generation. */
+  data: boolean;
+  /** School day settings (days, periods, times, recesses) changed since generation. */
+  settings: boolean;
+}
+
+/** Why a schedule no longer matches the current inputs. Both false means it is up to date. */
+export function outdatedReasons(
+  schedule: Schedule,
+  current: { subjects: Subject[]; teachers: Teacher[]; groups: Group[]; time: TimeConfig },
+): OutdatedReasons {
+  const data = schedule.sourceHash !== sourceHashOf(current.subjects, current.teachers, current.groups);
+  // Older schedules have no settingsHash: compare the fields the grid cannot edit
+  // (recesses are edited per schedule, so they are left out of this fallback).
+  const settings =
+    schedule.settingsHash !== undefined
+      ? schedule.settingsHash !== settingsHashOf(current.time)
+      : JSON.stringify(withoutRecesses(schedule.time)) !== JSON.stringify(withoutRecesses(current.time));
+  return { data, settings };
+}
+
+function withoutRecesses(time: TimeConfig) {
+  return { days: [...time.days].sort((a, b) => a - b), startTime: time.startTime, periodsPerDay: time.periodsPerDay, periodMinutes: time.periodMinutes, passingMinutes: time.passingMinutes };
+}

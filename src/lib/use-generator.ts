@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { checkFeasibility } from "./feasibility";
 import { useStore } from "./store";
-import { generateSchedule, sourceHashOf } from "./scheduler";
+import { generateSchedule, settingsHashOf, sourceHashOf } from "./scheduler";
 import type { Schedule } from "./types";
 import { uid } from "./utils";
 
@@ -29,6 +30,7 @@ export function useGenerator() {
         time: structuredClone(time),
         lessons: result.lessons,
         sourceHash: sourceHashOf(data.subjects, data.teachers, data.groups),
+        settingsHash: settingsHashOf(time),
         warnings: result.warnings,
       };
       return { schedule, unplaced: result.unplaced };
@@ -38,5 +40,16 @@ export function useGenerator() {
   };
 
   const canGenerate = data.groups.some((g) => g.curriculum.length > 0) && data.teachers.length > 0 && data.subjects.length > 0;
-  return { generate, generating, canGenerate };
+  const readiness = useMemo(
+    () => checkFeasibility({ subjects: data.subjects, teachers: data.teachers, groups: data.groups, time: data.settings.time }),
+    [data.subjects, data.teachers, data.groups, data.settings.time],
+  );
+  const errorCount = readiness.filter((i) => i.severity === "error").length;
+  /** Why Generate is disabled, or null when it can run. */
+  const blockedReason = !canGenerate
+    ? "Add subjects, teachers and groups with a curriculum first."
+    : errorCount
+      ? `Fix ${errorCount} readiness ${errorCount === 1 ? "error" : "errors"} first.`
+      : null;
+  return { generate, generating, canGenerate, readiness, blockedReason };
 }

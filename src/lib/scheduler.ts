@@ -23,6 +23,11 @@ export function sourceHashOf(subjects: Subject[], teachers: Teacher[], groups: G
   return hashString(JSON.stringify({ subjects: subjects.map((s) => s.id), teachers, groups }));
 }
 
+/** A stable hash of the school day settings (days, periods, times and recesses). */
+export function settingsHashOf(time: TimeConfig): string {
+  return hashString(JSON.stringify(time));
+}
+
 /** Can teacher `t` teach at (day, period) given the day's period times? */
 export function isTeacherAvailable(
   t: Teacher,

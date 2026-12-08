@@ -1,7 +1,7 @@
 "use client";
 
 import { useDraggable, useDroppable } from "@dnd-kit/core";
-import { Coffee, GripHorizontal, Pencil } from "lucide-react";
+import { Coffee, GripHorizontal, Pencil, Wand2 } from "lucide-react";
 import type { Lesson, Recess, Schedule, Subject } from "@/lib/types";
 import { buildTimeline, DAY_NAMES, DAY_SHORT, fromMinutes, sortedDays } from "@/lib/time";
 import type { SlotStatus } from "@/lib/schedule-helpers";
@@ -192,13 +192,19 @@ export function UnplacedTray({
   secondary,
   onLessonClick,
   active,
+  totalUnplaced,
+  onPlaceAll,
 }: {
   lessons: Lesson[];
   subjectById: Map<string, Subject>;
   secondary: (l: Lesson) => string;
   onLessonClick: (l: Lesson) => void;
   active: boolean;
+  /** Unplaced lessons in the whole option, not only this view. */
+  totalUnplaced: number;
+  onPlaceAll: () => void;
 }) {
+  const elsewhere = totalUnplaced - lessons.length;
   const { setNodeRef, isOver } = useDroppable({ id: "tray", data: { type: "tray" } });
   return (
     <div
@@ -208,11 +214,24 @@ export function UnplacedTray({
         isOver ? "border-indigo-400 bg-indigo-50" : active ? "border-indigo-200 bg-indigo-50/30" : "border-slate-200 bg-slate-50/50",
       )}
     >
-      <p className="mb-2 text-xs font-semibold tracking-wide text-slate-500 uppercase">
-        Unplaced lessons <span className="text-slate-400">({lessons.length})</span>
-      </p>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+          Unplaced lessons <span className="text-slate-400">({lessons.length})</span>
+          {elsewhere > 0 && <span className="ml-1 font-normal tracking-normal text-slate-400 normal-case">· {elsewhere} more in other views</span>}
+        </p>
+        {totalUnplaced > 0 && !active && (
+          <button
+            type="button"
+            onClick={onPlaceAll}
+            className="flex items-center gap-1.5 rounded-md bg-white px-2 py-1 text-xs font-medium text-indigo-700 shadow-sm ring-1 ring-indigo-200 hover:bg-indigo-50"
+            title="Put every unplaced lesson of this option on a free slot, without creating conflicts"
+          >
+            <Wand2 className="h-3.5 w-3.5" /> Place all unplaced ({totalUnplaced})
+          </button>
+        )}
+      </div>
       {lessons.length === 0 ? (
-        <p className="text-xs text-slate-400">{active ? "Drop here to remove a lesson from the grid" : "Every lesson is on the grid."}</p>
+        <p className="text-xs text-slate-400">{active ? "Drop here to remove a lesson from the grid" : "Every lesson in this view is on the grid."}</p>
       ) : (
         <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
           {lessons.map((l) => (

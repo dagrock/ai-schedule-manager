@@ -8,6 +8,7 @@ import { Badge, Button, Card, EmptyState, PageHeader } from "@/components/ui/pri
 import { useConfirm } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
 import { cn, uid } from "@/lib/utils";
+import { useEditParam } from "@/lib/use-edit-param";
 import { GroupForm } from "./group-form";
 import { GradeForm } from "./grade-form";
 
@@ -16,7 +17,11 @@ export function GroupsView() {
   const { subjectById, teacherById } = useLookups();
   const toast = useToast();
   const { confirm, dialog } = useConfirm();
-  const [editing, setEditing] = useState<{ group: Group | null; grade?: string } | null>(null);
+  const { editId, clear: clearEditParam } = useEditParam();
+  const [editing, setEditing] = useState<{ group: Group | null; grade?: string } | null>(() => {
+    const group = data.groups.find((g) => g.id === editId);
+    return group ? { group } : null;
+  });
   const [addingGrade, setAddingGrade] = useState(false);
   const slots = data.settings.time.days.length * data.settings.time.periodsPerDay;
 
@@ -160,7 +165,10 @@ export function GroupsView() {
         open={editing !== null}
         group={editing?.group ?? null}
         defaultGrade={editing?.grade}
-        onClose={() => setEditing(null)}
+        onClose={() => {
+          setEditing(null);
+          clearEditParam();
+        }}
       />
       <GradeForm open={addingGrade} onClose={() => setAddingGrade(false)} />
       {dialog}

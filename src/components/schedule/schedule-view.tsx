@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   DndContext,
@@ -26,21 +26,32 @@ import {
   Coffee,
   Copy,
   Pencil,
+  MoveRight,
   Redo2,
   RefreshCw,
   Sparkles,
   Trash2,
   Undo2,
+  ArrowLeftRight,
   Wand2,
 } from "lucide-react";
 import { useLookups, useStore } from "@/lib/store";
 import type { Lesson, Recess, Schedule } from "@/lib/types";
 import { computeConflicts, isPlaced, teacherPlacedHours } from "@/lib/conflicts";
-import { scheduleStats, slotStatuses, type SlotStatus } from "@/lib/schedule-helpers";
-import { isTeacherAvailable, sourceHashOf } from "@/lib/scheduler";
+import {
+  isSplit,
+  outdatedReasons,
+  scheduleStats,
+  slotStatuses,
+  subjectTeachers,
+  type SlotStatus,
+  type SubjectTeachers,
+} from "@/lib/schedule-helpers";
+import { isTeacherAvailable } from "@/lib/scheduler";
 import { DAY_SHORT, periodTimes } from "@/lib/time";
 import { sortGroups, type ViewMode } from "@/lib/export";
 import { useGenerator } from "@/lib/use-generator";
+import { placeUnplaced, swapLessons } from "@/lib/slot-finder";
 import { Badge, Button, Card, Field, Input, PageHeader, Select, Spinner } from "@/components/ui/primitives";
 import { Modal, useConfirm } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
@@ -51,11 +62,15 @@ import { LessonCardView } from "./lesson-card";
 import { LessonDialog } from "./lesson-dialog";
 import { SidePanels } from "./side-panels";
 import { ExportMenu } from "./export-menu";
+import { ReadinessCard } from "./readiness-card";
 
 const collision: CollisionDetection = (args) => {
   const hits = pointerWithin(args);
   return hits.length ? hits : rectIntersection(args);
 };
+
+/** A lesson dropped on a slot that already holds a lesson of the same view: ask Move or Swap. */
+type DropChoice = { lesson: Lesson; target: Lesson; day: number; period: number; status: SlotStatus | undefined; x: number; y: number };
 
 type DragState = { type: "lesson"; lesson: Lesson; status: Map<string, SlotStatus> } | { type: "recess"; recess: Recess } | null;
 
@@ -64,7 +79,7 @@ export function ScheduleView() {
   const { subjectById, teacherById, groupById } = useLookups();
   const toast = useToast();
   const { confirm, dialog } = useConfirm();
-  const { generate, generating, canGenerate } = useGenerator();
+  const { generate, generating, canGenerate, readiness, blockedReason } = useGenerator();
 
   const schedule = data.schedules.find((s) => s.id === data.activeScheduleId) ?? data.schedules[0] ?? null;
   const groups = useMemo(() => sortGroups(data.groups), [data.groups]);
@@ -76,6 +91,9 @@ export function ScheduleView() {
   const [lessonDialog, setLessonDialog] = useState<Lesson | null>(null);
   const [recessDialog, setRecessDialog] = useState<Recess | "new" | null>(null);
   const [renaming, setRenaming] = useState(false);
+  const [dropChoice, setDropChoice] = useState<DropChoice | null>(null);
+  /** Alt/Option held during a drag means "swap" without asking. */
+  const altHeld = useRef(false);
 
   const entities = mode === "group" ? groups.map((g) => ({ id: g.id, label: `${g.grade} ${g.name}` })) : teachers.map((t) => ({ id: t.id, label: t.name }));
   const currentId = entities.some((e) => e.id === entityId) ? entityId : entities[0]?.id ?? null;
@@ -129,9 +147,18 @@ export function ScheduleView() {
   const ctx = useMemo(() => ({ subjects: data.subjects, teachers: data.teachers, groups: data.groups }), [data.subjects, data.teachers, data.groups]);
   const report = useMemo(() => (schedule ? computeConflicts(schedule, ctx) : null), [schedule, ctx]);
   const placedHours = useMemo(() => (schedule ? teacherPlacedHours(schedule) : new Map<string, number>()), [schedule]);
+  const sharing = useMemo(() => (schedule ? subjectTeachers(schedule.lessons) : []), [schedule]);
   const allStats = useMemo(() => new Map(data.schedules.map((s) => [s.id, scheduleStats(s, ctx)])), [data.schedules, ctx]);
   const stats = schedule ? allStats.get(schedule.id)! : null;
-  const outdated = schedule ? schedule.sourceHash !== sourceHashOf(data.subjects, data.teachers, data.groups) : false;
+  const outdated = schedule ? outdatedReasons(schedule, { ...ctx, time: data.settings.time }) : null;
+  const outdatedWhat =
+    outdated?.data && outdated.settings
+      ? "Subjects, teachers or groups and the school day settings"
+      : outdated?.data
+        ? "Subjects, teachers or groups"
+        : outdated?.settings
+          ? "The school day settings"
+          : null;
 
   const belongs = (l: Lesson) => (mode === "group" ? l.groupId === currentId : l.teacherId === currentId);
   const viewLessons = schedule ? schedule.lessons.filter((l) => belongs(l) && isPlaced(l, schedule)) : [];
@@ -158,6 +185,29 @@ export function ScheduleView() {
     if (!schedule) return;
     commit({ ...schedule, lessons: schedule.lessons.map((l) => (l.id === lesson.id ? lesson : l)) });
   };
+  const moveTo = (l: Lesson, day: number, period: number, status: SlotStatus | undefined) => {
+    updateLesson({ ...l, day, period });
+    if (status && !status.ok) toast.warning("Moved with a conflict", `${status.reasons.join(" · ")} — marked in red.`);
+  };
+  const swap = (a: Lesson, b: Lesson) => {
+    if (!schedule) return;
+    const next = swapLessons(schedule, a.id, b.id);
+    commit(next);
+    const { byLesson } = computeConflicts(next, ctx);
+    const problems = [...(byLesson.get(a.id) ?? []), ...(byLesson.get(b.id) ?? [])];
+    if (problems.length) toast.warning("Lessons swapped with a conflict", `${[...new Set(problems)].join(" · ")} — marked in red.`);
+    else toast.success("Lessons swapped");
+  };
+  const placeAll = () => {
+    if (!schedule) return;
+    const res = placeUnplaced(schedule, data.teachers);
+    if (res.placed > 0) commit(res.schedule);
+    const moved = res.moved ? ` ${res.moved} other lesson(s) were moved to make room.` : "";
+    if (res.remaining === 0) toast.success(`Placed ${res.placed} lesson(s)`, `Every lesson is on the grid, without new conflicts.${moved}`);
+    else if (res.placed > 0)
+      toast.warning(`Placed ${res.placed} of ${res.placed + res.remaining} lesson(s)`, `${res.remaining} still have no free slot. Open one to see why.${moved}`);
+    else toast.warning("No lesson could be placed", "None of them has a free slot. Move other lessons, or drop one on a busy slot and fix the conflict.");
+  };
   const setRecesses = (recesses: Recess[]) => schedule && commit({ ...schedule, time: { ...schedule.time, recesses } });
 
   // ---------- Drag & drop ----------
@@ -167,8 +217,22 @@ export function ScheduleView() {
     useSensor(KeyboardSensor),
   );
 
+  useEffect(() => {
+    if (drag?.type !== "lesson") return;
+    const track = (e: KeyboardEvent | PointerEvent) => (altHeld.current = e.altKey);
+    window.addEventListener("keydown", track);
+    window.addEventListener("keyup", track);
+    window.addEventListener("pointermove", track);
+    return () => {
+      window.removeEventListener("keydown", track);
+      window.removeEventListener("keyup", track);
+      window.removeEventListener("pointermove", track);
+    };
+  }, [drag?.type]);
+
   const onDragStart = (e: DragStartEvent) => {
     if (!schedule) return;
+    altHeld.current = (e.activatorEvent as KeyboardEvent | PointerEvent | null)?.altKey ?? false;
     const d = e.active.data.current as { type: string; lessonId?: string; recessId?: string };
     if (d.type === "lesson") {
       const lesson = schedule.lessons.find((l) => l.id === d.lessonId);
@@ -188,9 +252,13 @@ export function ScheduleView() {
       const l = current.lesson;
       if (over.type === "cell") {
         if (l.day === over.day && l.period === over.period) return;
-        updateLesson({ ...l, day: over.day!, period: over.period! });
         const st = current.status.get(`${over.day}:${over.period}`);
-        if (st && !st.ok) toast.warning("Moved with a conflict", `${st.reasons.join(" · ")} — marked in red.`);
+        // Swap only makes sense with exactly one lesson of this view in the target slot.
+        const here = viewLessons.filter((x) => x.id !== l.id && x.day === over.day && x.period === over.period);
+        if (here.length !== 1) return moveTo(l, over.day!, over.period!, st);
+        if (altHeld.current) return swap(l, here[0]);
+        const r = e.over.rect;
+        setDropChoice({ lesson: l, target: here[0], day: over.day!, period: over.period!, status: st, x: r.left + r.width / 2, y: r.top + r.height / 2 });
       } else if (over.type === "tray" && isPlaced(l, schedule)) {
         updateLesson({ ...l, day: null, period: null });
         toast.info("Lesson moved to the unplaced tray");
@@ -272,11 +340,13 @@ export function ScheduleView() {
           <h2 className="text-lg font-semibold text-slate-900">Ready to generate</h2>
           <p className="mt-1 max-w-md text-sm text-slate-500">
             {data.groups.length} groups, {data.teachers.length} teachers and {data.subjects.length} subjects. The generator avoids overlaps, respects
-            availability and fills part-time contracts first.
+            availability, never goes over a teacher&apos;s weekly hours and fills part-time contracts first.
           </p>
-          <Button className="mt-6" onClick={createOption} loading={generating}>
+          <ReadinessCard issues={readiness} className="mt-6 w-full max-w-2xl" />
+          <Button className="mt-6" onClick={createOption} loading={generating} disabled={!!blockedReason}>
             {!generating && <Sparkles className="h-4 w-4" />} {generating ? "Generating…" : "Generate schedule"}
           </Button>
+          {blockedReason && <p className="mt-2 text-sm text-red-600">{blockedReason}</p>}
         </Card>
       </>
     );
@@ -288,10 +358,10 @@ export function ScheduleView() {
         description="Drag lessons to move them — they snap to a slot. Drag the handle on a break to move it between periods."
         actions={
           <>
-            <Button variant="outline" onClick={regenerate} disabled={generating || !canGenerate}>
+            <Button variant="outline" onClick={regenerate} disabled={generating || !!blockedReason} title={blockedReason ?? undefined}>
               <RefreshCw className={cn("h-4 w-4", generating && "animate-spin")} /> Regenerate
             </Button>
-            <Button variant="outline" onClick={createOption} disabled={generating || !canGenerate}>
+            <Button variant="outline" onClick={createOption} disabled={generating || !!blockedReason} title={blockedReason ?? undefined}>
               <CalendarPlus className="h-4 w-4" /> New option
             </Button>
             <ExportMenu ctx={{ schedule, ...ctx, schoolName: data.settings.schoolName }} mode={mode} entityId={currentId} entityLabel={currentLabel} />
@@ -332,13 +402,15 @@ export function ScheduleView() {
         })}
       </div>
 
-      {outdated && (
+      {readiness.length > 0 && <ReadinessCard issues={readiness} className="mb-4" />}
+
+      {outdatedWhat && (
         <div className="mb-4 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 sm:flex-row sm:items-center">
           <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600" />
           <p className="flex-1 text-sm text-amber-800">
-            Subjects, teachers or groups changed since <b>{schedule.name}</b> was generated. Regenerate to include the changes, or keep editing manually.
+            {outdatedWhat} changed since <b>{schedule.name}</b> was generated. Regenerate to include the changes, or keep editing manually.
           </p>
-          <Button size="sm" variant="outline" onClick={regenerate} disabled={!canGenerate}>
+          <Button size="sm" variant="outline" onClick={regenerate} disabled={generating || !!blockedReason} title={blockedReason ?? undefined}>
             <RefreshCw className="h-4 w-4" /> Regenerate
           </Button>
         </div>
@@ -424,6 +496,15 @@ export function ScheduleView() {
               </div>
             )}
 
+            {/* Subjects in this group that are split between teachers or missing one */}
+            {mode === "group" && currentId && (
+              <SharedSubjects
+                entries={sharing.filter((s) => s.groupId === currentId && (isSplit(s) || s.teachers.some((t) => !t.teacherId)))}
+                subjectName={(id) => subjectById.get(id)?.name ?? "Deleted subject"}
+                teacherName={(id) => (id ? teacherById.get(id)?.name ?? "Deleted teacher" : "No teacher")}
+              />
+            )}
+
             <DndContext
               sensors={sensors}
               collisionDetection={collision}
@@ -449,7 +530,15 @@ export function ScheduleView() {
                 <p className="py-10 text-center text-sm text-slate-500">Nothing to show — add {mode === "group" ? "groups" : "teachers"} first.</p>
               )}
               <div className="mt-4">
-                <UnplacedTray lessons={trayLessons} subjectById={subjectById} secondary={secondary} onLessonClick={setLessonDialog} active={drag?.type === "lesson"} />
+                <UnplacedTray
+                  lessons={trayLessons}
+                  subjectById={subjectById}
+                  secondary={secondary}
+                  onLessonClick={setLessonDialog}
+                  active={drag?.type === "lesson"}
+                  totalUnplaced={stats?.unplaced ?? 0}
+                  onPlaceAll={placeAll}
+                />
               </div>
               <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>
                 {drag?.type === "lesson" ? (
@@ -476,7 +565,20 @@ export function ScheduleView() {
         </div>
 
         <div className="xl:sticky xl:top-4 xl:self-start">
-          <SidePanels schedule={schedule} conflicts={report!.conflicts} teachers={data.teachers} placedHours={placedHours} onJump={jumpTo} />
+          <SidePanels
+            schedule={schedule}
+            conflicts={report!.conflicts}
+            teachers={data.teachers}
+            placedHours={placedHours}
+            sharing={sharing}
+            groupName={(id) => {
+              const g = groupById.get(id);
+              return g ? `${g.grade} ${g.name}` : "Deleted group";
+            }}
+            subjectName={(id) => subjectById.get(id)?.name ?? "Deleted subject"}
+            teacherName={(id) => teacherById.get(id)?.name ?? "Deleted teacher"}
+            onJump={jumpTo}
+          />
         </div>
       </div>
 
@@ -509,6 +611,15 @@ export function ScheduleView() {
           toast.success("Break removed");
         }}
       />
+      {dropChoice && (
+        <DropChoicePopover
+          choice={dropChoice}
+          targetName={subjectById.get(dropChoice.target.subjectId)?.name ?? "that lesson"}
+          onSwap={() => swap(dropChoice.lesson, dropChoice.target)}
+          onMove={() => moveTo(dropChoice.lesson, dropChoice.day, dropChoice.period, dropChoice.status)}
+          onClose={() => setDropChoice(null)}
+        />
+      )}
       {renaming && (
         <RenameDialog
           name={schedule.name}
@@ -540,7 +651,66 @@ function Legend() {
       <span className="flex items-center gap-1.5">
         <span className="unavailable-stripes h-3 w-3 rounded border border-slate-200" /> Teacher unavailable
       </span>
-      <span className="ml-auto hidden md:inline">Tip: Ctrl/⌘+Z to undo · on touch screens, press and hold to drag</span>
+      <span className="ml-auto hidden md:inline">Tip: hold Alt/⌥ when dropping on a lesson to swap · Ctrl/⌘+Z to undo · touch: press and hold to drag</span>
+    </div>
+  );
+}
+
+function DropChoicePopover({
+  choice,
+  targetName,
+  onSwap,
+  onMove,
+  onClose,
+}: {
+  choice: DropChoice;
+  targetName: string;
+  onSwap: () => void;
+  onMove: () => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.querySelector("button")?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onDown = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && onClose();
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", onDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onDown);
+    };
+  }, [onClose]);
+  // Keep the popover on screen.
+  const left = Math.min(Math.max(choice.x, 130), window.innerWidth - 130);
+  const top = Math.min(choice.y, window.innerHeight - 140);
+  const run = (fn: () => void) => () => {
+    fn();
+    onClose();
+  };
+  return (
+    <div
+      ref={ref}
+      role="dialog"
+      aria-label="Move or swap lesson"
+      className="animate-fade-in fixed z-50 w-60 -translate-x-1/2 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
+      style={{ left, top }}
+    >
+      <button type="button" onClick={run(onSwap)} className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-indigo-50">
+        <ArrowLeftRight className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" />
+        <span>
+          <span className="block text-sm font-medium text-slate-800">Swap</span>
+          <span className="block text-xs text-slate-500">Exchange places with {targetName}</span>
+        </span>
+      </button>
+      <button type="button" onClick={run(onMove)} className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-slate-50">
+        <MoveRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
+        <span>
+          <span className="block text-sm font-medium text-slate-800">Move here anyway</span>
+          <span className="block text-xs text-slate-500">Both stay in this slot, marked as a conflict</span>
+        </span>
+      </button>
+      <p className="px-2.5 pt-1 pb-0.5 text-[11px] text-slate-400">Tip: hold Alt/⌥ while dropping to swap directly</p>
     </div>
   );
 }
@@ -633,5 +803,31 @@ function SetupChecklist() {
         </p>
       </Card>
     </>
+  );
+}
+
+/** Lists the subjects of a group whose hours are shared by several teachers or lack a teacher. */
+function SharedSubjects({
+  entries,
+  subjectName,
+  teacherName,
+}: {
+  entries: SubjectTeachers[];
+  subjectName: (id: string) => string;
+  teacherName: (id: string | null) => string;
+}) {
+  if (!entries.length) return null;
+  return (
+    <ul className="mb-4 flex flex-col gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+      {entries.map((e) => (
+        <li key={e.subjectId} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="font-medium text-slate-700">{subjectName(e.subjectId)}</span>
+          <Badge tone={isSplit(e) ? "indigo" : "red"}>{isSplit(e) ? "Split" : "Missing teacher"}</Badge>
+          <span className="text-slate-600">
+            {e.teachers.map((t) => `${teacherName(t.teacherId)} ${t.hours} h`).join(" · ")}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }

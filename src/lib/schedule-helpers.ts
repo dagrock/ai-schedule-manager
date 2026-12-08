@@ -1,6 +1,6 @@
-import type { Group, Lesson, Schedule, Subject, Teacher } from "./types";
+import type { Group, Lesson, Schedule, Subject, Teacher, TimeConfig } from "./types";
 import { isPlaced, computeConflicts } from "./conflicts";
-import { isTeacherAvailable } from "./scheduler";
+import { isTeacherAvailable, settingsHashOf, sourceHashOf } from "./scheduler";
 import { periodTimes, sortedDays } from "./time";
 
 export type SlotStatus = { ok: boolean; reasons: string[] };
@@ -66,4 +66,61 @@ export function scheduleStats(
     groupGaps: gaps,
     partTimeShort,
   };
+}
+
+/** Who teaches one subject in one group, and for how many of its lessons. */
+export interface SubjectTeachers {
+  groupId: string;
+  subjectId: string;
+  total: number;
+  /** Ordered by hours, largest first. teacherId null = lessons without a teacher. */
+  teachers: { teacherId: string | null; hours: number }[];
+}
+
+/** Groups lessons (placed or not) by group and subject, counting hours per teacher. */
+export function subjectTeachers(lessons: Lesson[]): SubjectTeachers[] {
+  const byKey = new Map<string, SubjectTeachers>();
+  for (const l of lessons) {
+    const key = `${l.groupId}|${l.subjectId}`;
+    let entry = byKey.get(key);
+    if (!entry) {
+      entry = { groupId: l.groupId, subjectId: l.subjectId, total: 0, teachers: [] };
+      byKey.set(key, entry);
+    }
+    entry.total++;
+    const t = entry.teachers.find((x) => x.teacherId === l.teacherId);
+    if (t) t.hours++;
+    else entry.teachers.push({ teacherId: l.teacherId, hours: 1 });
+  }
+  for (const e of byKey.values()) e.teachers.sort((a, b) => b.hours - a.hours);
+  return [...byKey.values()];
+}
+
+/** True when more than one teacher shares the subject's hours in that group. */
+export const isSplit = (s: SubjectTeachers) => s.teachers.filter((t) => t.teacherId).length > 1;
+
+export interface OutdatedReasons {
+  /** Subjects, teachers or groups changed since generation. */
+  data: boolean;
+  /** School day settings (days, periods, times, recesses) changed since generation. */
+  settings: boolean;
+}
+
+/** Why a schedule no longer matches the current inputs. Both false means it is up to date. */
+export function outdatedReasons(
+  schedule: Schedule,
+  current: { subjects: Subject[]; teachers: Teacher[]; groups: Group[]; time: TimeConfig },
+): OutdatedReasons {
+  const data = schedule.sourceHash !== sourceHashOf(current.subjects, current.teachers, current.groups);
+  // Older schedules have no settingsHash: compare the fields the grid cannot edit
+  // (recesses are edited per schedule, so they are left out of this fallback).
+  const settings =
+    schedule.settingsHash !== undefined
+      ? schedule.settingsHash !== settingsHashOf(current.time)
+      : JSON.stringify(withoutRecesses(schedule.time)) !== JSON.stringify(withoutRecesses(current.time));
+  return { data, settings };
+}
+
+function withoutRecesses(time: TimeConfig) {
+  return { days: [...time.days].sort((a, b) => a - b), startTime: time.startTime, periodsPerDay: time.periodsPerDay, periodMinutes: time.periodMinutes, passingMinutes: time.passingMinutes };
 }

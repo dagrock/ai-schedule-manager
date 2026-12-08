@@ -1,17 +1,16 @@
-# CLAUDE.md
-
 @AGENTS.md
 
 ## Before finishing any task
 
 Run both and make sure they pass:
 
-- `npm test` (Vitest, runs `src/**/*.test.ts`)
+- `npm test` (Vitest; tests live next to the code as `*.test.ts`)
 - `npm run lint`
 
-## Scheduler rules
+## Scheduler logic stays pure
 
-- Keep the scheduling logic pure: `src/lib/scheduler.ts` and `src/lib/conflicts.ts` take plain data and return plain data. No React, no hooks, no `localStorage`, no DOM in them. UI code calls them through hooks such as `src/lib/use-generator.ts`.
-- When you change scheduler behavior, add or update tests in `src/lib/scheduler.test.ts` or `src/lib/conflicts.test.ts`. Use `demoData()` from `src/lib/defaults.ts` and fixed seeds so results are reproducible.
-- A `test.fails` test documents a known bug. When your change fixes it, Vitest reports it as failing: turn it into a plain `test`.
-- "Hours" in teacher contracts and curricula mean class periods per week, not clock hours.
+`src/lib/scheduler.ts` must not import React, hooks, the store, or browser APIs. It takes plain data in and returns plain data out, so it can be tested in Node. React wiring belongs in `src/lib/use-generator.ts` and the components.
+
+A test marked `test.fails` records a known bug. When you fix that bug, change it to `test`.
+
+"Hours" in teacher contracts and curricula mean class periods per week, not clock hours.

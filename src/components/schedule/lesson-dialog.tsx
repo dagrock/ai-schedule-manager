@@ -1,13 +1,14 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Search } from "lucide-react";
 import type { Lesson, Schedule } from "@/lib/types";
 import { useLookups, useStore } from "@/lib/store";
 import { Modal } from "@/components/ui/modal";
 import { Button, Field, Select } from "@/components/ui/primitives";
-import { DAY_NAMES, fromMinutes, periodTimes, sortedDays } from "@/lib/time";
+import { DAY_NAMES, DAY_SHORT, fromMinutes, periodTimes, sortedDays } from "@/lib/time";
 import { slotStatuses } from "@/lib/schedule-helpers";
+import { findFreeSlots } from "@/lib/slot-finder";
 import { isPlaced } from "@/lib/conflicts";
 import { readableText } from "@/lib/utils";
 
@@ -41,12 +42,20 @@ export function LessonDialog({
     return slotStatuses(probe, schedule, data.teachers).get(`${day}:${period}`) ?? null;
   }, [day, period, teacherId, lesson, schedule, data.teachers]);
 
-  const apply = () => {
+  const [showSlots, setShowSlots] = useState(false);
+  const [slotLimit, setSlotLimit] = useState(6);
+  // Suggestions follow the teacher currently chosen in this dialog.
+  const suggestions = useMemo(
+    () => (showSlots ? findFreeSlots({ ...lesson, teacherId: teacherId || null }, schedule, data.teachers) : []),
+    [showSlots, lesson, teacherId, schedule, data.teachers],
+  );
+
+  const apply = (slot?: { day: number; period: number }) => {
     onApply({
       ...lesson,
       teacherId: teacherId || null,
-      day: day === "" ? null : Number(day),
-      period: day === "" ? null : Number(period),
+      day: slot ? slot.day : day === "" ? null : Number(day),
+      period: slot ? slot.period : day === "" ? null : Number(period),
     });
     onClose();
   };
@@ -62,7 +71,7 @@ export function LessonDialog({
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={apply}>Apply</Button>
+          <Button onClick={() => apply()}>Apply</Button>
         </>
       }
     >
@@ -127,6 +136,45 @@ export function LessonDialog({
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> {target.reasons.join(" · ")}. You can still apply it — it will be marked as a conflict.
             </p>
           ))}
+
+        <div className="border-t border-slate-100 pt-4">
+          {!showSlots ? (
+            <Button variant="outline" size="sm" onClick={() => setShowSlots(true)}>
+              <Search className="h-4 w-4" /> Find a free slot
+            </Button>
+          ) : suggestions.length === 0 ? (
+            <p className="text-sm text-slate-500">No free slot for this lesson: the group or the teacher is busy (or unavailable) in every other period.</p>
+          ) : (
+            <div>
+              <p className="mb-2 text-xs font-semibold tracking-wide text-slate-500 uppercase">
+                Free slots <span className="text-slate-400">({suggestions.length}) · best first, click to move</span>
+              </p>
+              <ul className="flex flex-col gap-1">
+                {suggestions.slice(0, slotLimit).map((s, i) => (
+                  <li key={`${s.day}:${s.period}`}>
+                    <button
+                      type="button"
+                      onClick={() => apply(s)}
+                      className="flex w-full items-center gap-3 rounded-lg border border-slate-200 px-3 py-2 text-left hover:border-emerald-300 hover:bg-emerald-50"
+                    >
+                      <span className="w-24 shrink-0 text-sm font-medium text-slate-800">
+                        {DAY_SHORT[s.day]} P{s.period + 1}
+                        <span className="block text-[11px] font-normal text-slate-500 tabular-nums">{fromMinutes(times[s.period].start)}</span>
+                      </span>
+                      <span className="min-w-0 flex-1 text-xs text-slate-500">{s.notes.join(" · ")}</span>
+                      {i === 0 && <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">Best</span>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {suggestions.length > slotLimit && (
+                <Button variant="ghost" size="sm" className="mt-1" onClick={() => setSlotLimit(suggestions.length)}>
+                  Show all {suggestions.length}
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </Modal>
   );

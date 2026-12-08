@@ -10,6 +10,7 @@ import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { DAY_SHORT } from "@/lib/time";
 import { teacherPlacedHours } from "@/lib/conflicts";
+import { useEditParam } from "@/lib/use-edit-param";
 import { TeacherForm } from "./teacher-form";
 
 type Filter = "all" | "full-time" | "part-time";
@@ -21,7 +22,8 @@ export function TeachersView() {
   const { confirm, dialog } = useConfirm();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
-  const [editing, setEditing] = useState<Teacher | "new" | null>(null);
+  const { editId, clear: clearEditParam } = useEditParam();
+  const [editing, setEditing] = useState<Teacher | "new" | null>(() => data.teachers.find((t) => t.id === editId) ?? null);
 
   const active = data.schedules.find((s) => s.id === data.activeScheduleId) ?? null;
   const hours = useMemo(() => (active ? teacherPlacedHours(active) : null), [active]);
@@ -200,7 +202,10 @@ export function TeachersView() {
         key={editing === "new" ? "new" : editing?.id ?? "closed"}
         open={editing !== null}
         teacher={editing === "new" ? null : editing}
-        onClose={() => setEditing(null)}
+        onClose={() => {
+          setEditing(null);
+          clearEditParam();
+        }}
       />
       {dialog}
     </>

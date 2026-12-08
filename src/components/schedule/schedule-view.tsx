@@ -36,7 +36,7 @@ import {
 import { useLookups, useStore } from "@/lib/store";
 import type { Lesson, Recess, Schedule } from "@/lib/types";
 import { computeConflicts, isPlaced, teacherPlacedHours } from "@/lib/conflicts";
-import { scheduleStats, slotStatuses, type SlotStatus } from "@/lib/schedule-helpers";
+import { isSplit, scheduleStats, slotStatuses, subjectTeachers, type SlotStatus, type SubjectTeachers } from "@/lib/schedule-helpers";
 import { isTeacherAvailable, sourceHashOf } from "@/lib/scheduler";
 import { DAY_SHORT, periodTimes } from "@/lib/time";
 import { sortGroups, type ViewMode } from "@/lib/export";
@@ -129,6 +129,7 @@ export function ScheduleView() {
   const ctx = useMemo(() => ({ subjects: data.subjects, teachers: data.teachers, groups: data.groups }), [data.subjects, data.teachers, data.groups]);
   const report = useMemo(() => (schedule ? computeConflicts(schedule, ctx) : null), [schedule, ctx]);
   const placedHours = useMemo(() => (schedule ? teacherPlacedHours(schedule) : new Map<string, number>()), [schedule]);
+  const sharing = useMemo(() => (schedule ? subjectTeachers(schedule.lessons) : []), [schedule]);
   const allStats = useMemo(() => new Map(data.schedules.map((s) => [s.id, scheduleStats(s, ctx)])), [data.schedules, ctx]);
   const stats = schedule ? allStats.get(schedule.id)! : null;
   const outdated = schedule ? schedule.sourceHash !== sourceHashOf(data.subjects, data.teachers, data.groups) : false;
@@ -272,7 +273,7 @@ export function ScheduleView() {
           <h2 className="text-lg font-semibold text-slate-900">Ready to generate</h2>
           <p className="mt-1 max-w-md text-sm text-slate-500">
             {data.groups.length} groups, {data.teachers.length} teachers and {data.subjects.length} subjects. The generator avoids overlaps, respects
-            availability and fills part-time contracts first.
+            availability, never goes over a teacher&apos;s weekly hours and fills part-time contracts first.
           </p>
           <Button className="mt-6" onClick={createOption} loading={generating}>
             {!generating && <Sparkles className="h-4 w-4" />} {generating ? "Generating…" : "Generate schedule"}
@@ -424,6 +425,15 @@ export function ScheduleView() {
               </div>
             )}
 
+            {/* Subjects in this group that are split between teachers or missing one */}
+            {mode === "group" && currentId && (
+              <SharedSubjects
+                entries={sharing.filter((s) => s.groupId === currentId && (isSplit(s) || s.teachers.some((t) => !t.teacherId)))}
+                subjectName={(id) => subjectById.get(id)?.name ?? "Deleted subject"}
+                teacherName={(id) => (id ? teacherById.get(id)?.name ?? "Deleted teacher" : "No teacher")}
+              />
+            )}
+
             <DndContext
               sensors={sensors}
               collisionDetection={collision}
@@ -476,7 +486,20 @@ export function ScheduleView() {
         </div>
 
         <div className="xl:sticky xl:top-4 xl:self-start">
-          <SidePanels schedule={schedule} conflicts={report!.conflicts} teachers={data.teachers} placedHours={placedHours} onJump={jumpTo} />
+          <SidePanels
+            schedule={schedule}
+            conflicts={report!.conflicts}
+            teachers={data.teachers}
+            placedHours={placedHours}
+            sharing={sharing}
+            groupName={(id) => {
+              const g = groupById.get(id);
+              return g ? `${g.grade} ${g.name}` : "Deleted group";
+            }}
+            subjectName={(id) => subjectById.get(id)?.name ?? "Deleted subject"}
+            teacherName={(id) => teacherById.get(id)?.name ?? "Deleted teacher"}
+            onJump={jumpTo}
+          />
         </div>
       </div>
 
@@ -633,5 +656,31 @@ function SetupChecklist() {
         </p>
       </Card>
     </>
+  );
+}
+
+/** Lists the subjects of a group whose hours are shared by several teachers or lack a teacher. */
+function SharedSubjects({
+  entries,
+  subjectName,
+  teacherName,
+}: {
+  entries: SubjectTeachers[];
+  subjectName: (id: string) => string;
+  teacherName: (id: string | null) => string;
+}) {
+  if (!entries.length) return null;
+  return (
+    <ul className="mb-4 flex flex-col gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+      {entries.map((e) => (
+        <li key={e.subjectId} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="font-medium text-slate-700">{subjectName(e.subjectId)}</span>
+          <Badge tone={isSplit(e) ? "indigo" : "red"}>{isSplit(e) ? "Split" : "Missing teacher"}</Badge>
+          <span className="text-slate-600">
+            {e.teachers.map((t) => `${teacherName(t.teacherId)} ${t.hours} h`).join(" · ")}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }

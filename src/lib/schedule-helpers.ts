@@ -67,3 +67,34 @@ export function scheduleStats(
     partTimeShort,
   };
 }
+
+/** Who teaches one subject in one group, and for how many of its lessons. */
+export interface SubjectTeachers {
+  groupId: string;
+  subjectId: string;
+  total: number;
+  /** Ordered by hours, largest first. teacherId null = lessons without a teacher. */
+  teachers: { teacherId: string | null; hours: number }[];
+}
+
+/** Groups lessons (placed or not) by group and subject, counting hours per teacher. */
+export function subjectTeachers(lessons: Lesson[]): SubjectTeachers[] {
+  const byKey = new Map<string, SubjectTeachers>();
+  for (const l of lessons) {
+    const key = `${l.groupId}|${l.subjectId}`;
+    let entry = byKey.get(key);
+    if (!entry) {
+      entry = { groupId: l.groupId, subjectId: l.subjectId, total: 0, teachers: [] };
+      byKey.set(key, entry);
+    }
+    entry.total++;
+    const t = entry.teachers.find((x) => x.teacherId === l.teacherId);
+    if (t) t.hours++;
+    else entry.teachers.push({ teacherId: l.teacherId, hours: 1 });
+  }
+  for (const e of byKey.values()) e.teachers.sort((a, b) => b.hours - a.hours);
+  return [...byKey.values()];
+}
+
+/** True when more than one teacher shares the subject's hours in that group. */
+export const isSplit = (s: SubjectTeachers) => s.teachers.filter((t) => t.teacherId).length > 1;

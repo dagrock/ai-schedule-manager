@@ -1,6 +1,7 @@
 import type { Group, Lesson, Subject, Teacher, TimeConfig } from "./types";
-import { periodTimes, sortedDays, toMinutes, DAY_NAMES } from "./time";
+import { periodTimes, sortedDays, toMinutes } from "./time";
 import { hashString, mulberry32, shuffle } from "./utils";
+import { assignTeachers, groupLabel } from "./teacher-assignment";
 
 export interface GenerateInput {
   subjects: Subject[];
@@ -53,8 +54,6 @@ export function generateSchedule(input: GenerateInput): GenerateResult {
   const totalSlots = days.length * P;
   const times = periodTimes(time);
   const subjectName = new Map(subjects.map((s) => [s.id, s.name]));
-  const teacherById = new Map(teachers.map((t) => [t.id, t]));
-  const groupLabel = (g: Group) => `${g.grade} ${g.name}`.trim();
 
   // Availability per teacher (slot index -> boolean)
   const avail = new Map<string, boolean[]>();
@@ -77,80 +76,21 @@ export function generateSchedule(input: GenerateInput): GenerateResult {
   }
 
   // ---------- Step 1: assign teachers to curriculum items ----------
-  const rand = mulberry32(seed);
-  const load = new Map<string, number>(teachers.map((t) => [t.id, 0]));
-  const capacity = (t: Teacher) => Math.min(t.weeklyHours, availCount(t.id));
-  const groupTeachers = new Map<string, Set<string>>(); // groupId -> teachers already teaching it
+  const assignment = assignTeachers({
+    teachers,
+    groups,
+    subjectName,
+    availablePeriods: new Map(teachers.map((t) => [t.id, availCount(t.id)])),
+    rand: mulberry32(seed),
+  });
+  warnings.push(...assignment.warnings);
 
-  type Item = { group: Group; subjectId: string; hours: number; teacherId: string | null; fixed: boolean };
-  const items: Item[] = [];
-  for (const g of groups) {
-    groupTeachers.set(g.id, new Set());
-    for (const c of g.curriculum) {
-      if (!subjectName.has(c.subjectId) || c.hoursPerWeek <= 0) continue;
-      const fixedTeacher = c.teacherId && teacherById.has(c.teacherId) ? c.teacherId : null;
-      items.push({ group: g, subjectId: c.subjectId, hours: c.hoursPerWeek, teacherId: fixedTeacher, fixed: !!fixedTeacher });
-      if (fixedTeacher) {
-        load.set(fixedTeacher, (load.get(fixedTeacher) ?? 0) + c.hoursPerWeek);
-        groupTeachers.get(g.id)!.add(fixedTeacher);
-      }
-    }
-  }
-
-  const qualified = (subjectId: string) => teachers.filter((t) => t.subjectIds.includes(subjectId));
-  const autoItems = shuffle(
-    items.filter((i) => !i.fixed),
-    rand,
-  ).sort((a, b) => qualified(a.subjectId).length - qualified(b.subjectId).length || b.hours - a.hours);
-
-  for (const item of autoItems) {
-    const options = qualified(item.subjectId);
-    if (!options.length) {
-      warnings.push(
-        `No teacher teaches ${subjectName.get(item.subjectId)} (${groupLabel(item.group)}). Its lessons have no teacher.`,
-      );
-      continue;
-    }
-    const fits = options.filter((t) => capacity(t) - (load.get(t.id) ?? 0) >= item.hours);
-    const pool = fits.length ? fits : options;
-    const scored = pool
-      .map((t) => {
-        const remaining = capacity(t) - (load.get(t.id) ?? 0);
-        let score = 0;
-        // Part-time teachers first, until their contracted hours are met.
-        if (t.employment === "part-time" && remaining > 0) score -= 100;
-        // Continuity: same teacher already in this group.
-        if (groupTeachers.get(item.group.id)!.has(t.id)) score -= 5;
-        // Balance: prefer the teacher with the most free capacity (relative).
-        score -= (remaining / Math.max(1, capacity(t))) * 20;
-        score += rand() * 3;
-        return { t, score };
-      })
-      .sort((a, b) => a.score - b.score);
-    const chosen = scored[0].t;
-    item.teacherId = chosen.id;
-    load.set(chosen.id, (load.get(chosen.id) ?? 0) + item.hours);
-    groupTeachers.get(item.group.id)!.add(chosen.id);
-  }
-
-  for (const t of teachers) {
-    const l = load.get(t.id) ?? 0;
-    const a = availCount(t.id);
-    if (l > t.weeklyHours)
-      warnings.push(`${t.name} is assigned ${l} h/week, above their ${t.weeklyHours} h limit.`);
-    if (l > a) warnings.push(`${t.name} is assigned ${l} h but is only available for ${a} periods.`);
-    if (t.employment === "part-time" && l < t.weeklyHours)
-      warnings.push(
-        `${t.name} (part-time) only has ${l} of ${t.weeklyHours} contracted hours. Add curriculum hours for their subjects or assign them explicitly.`,
-      );
-  }
-
-  // ---------- Step 2: expand into units ----------
+  // ---------- Step 2: expand into units (one per lesson) ----------
   const units: Unit[] = [];
-  for (const item of items) {
-    for (let h = 0; h < item.hours; h++)
-      units.push({ key: units.length, groupId: item.group.id, subjectId: item.subjectId, teacherId: item.teacherId, itemHours: item.hours });
-  }
+  for (const item of assignment.items)
+    for (const chunk of item.chunks)
+      for (let h = 0; h < chunk.hours; h++)
+        units.push({ key: units.length, groupId: item.group.id, subjectId: item.subjectId, teacherId: chunk.teacherId, itemHours: item.hours });
 
   // ---------- Step 3: placement (multiple randomized attempts, keep the best) ----------
   const ATTEMPTS = units.length > 800 ? 12 : 40;
@@ -182,16 +122,6 @@ export function generateSchedule(input: GenerateInput): GenerateResult {
     warnings.push(
       `${best.unplaced} lesson(s) could not be placed without conflicts. They are waiting in the "Unplaced" tray — drag them onto the grid.`,
     );
-
-  // Describe any teacher who has no availability at all.
-  for (const t of teachers) {
-    if (t.employment === "part-time" && availCount(t.id) === 0 && (load.get(t.id) ?? 0) > 0)
-      warnings.push(
-        `${t.name}'s availability (${t.availability.start}–${t.availability.end} on ${t.availability.days
-          .map((d) => DAY_NAMES[d])
-          .join(", ")}) does not cover any full period.`,
-      );
-  }
 
   return { lessons, warnings: Array.from(new Set(warnings)), unplaced: best?.unplaced ?? 0, attempts };
 }

@@ -5,6 +5,7 @@ import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import type { Conflict, Lesson, Schedule, Teacher } from "@/lib/types";
 import { Card } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
+import { isSplit, type SubjectTeachers } from "@/lib/schedule-helpers";
 
 const KIND_LABEL: Record<Conflict["kind"], string> = {
   "group-overlap": "Group overlap",
@@ -19,17 +20,27 @@ export function SidePanels({
   conflicts,
   teachers,
   placedHours,
+  sharing,
+  groupName,
+  subjectName,
+  teacherName,
   onJump,
 }: {
   schedule: Schedule;
   conflicts: Conflict[];
   teachers: Teacher[];
   placedHours: Map<string, number>;
+  /** Teachers per group and subject; split entries are listed under each teacher. */
+  sharing: SubjectTeachers[];
+  groupName: (id: string) => string;
+  subjectName: (id: string) => string;
+  teacherName: (id: string) => string;
   onJump: (lesson: Lesson) => void;
 }) {
   const [tab, setTab] = useState<"issues" | "hours">("issues");
   const lessonById = new Map(schedule.lessons.map((l) => [l.id, l]));
   const issueCount = conflicts.length + schedule.warnings.length;
+  const splits = sharing.filter(isSplit);
 
   return (
     <Card className="overflow-hidden">
@@ -118,6 +129,18 @@ export function SidePanels({
                         style={{ width: `${Math.min(100, (h / t.weeklyHours) * 100)}%` }}
                       />
                     </div>
+                    {splits
+                      .filter((s) => s.teachers.some((x) => x.teacherId === t.id))
+                      .map((s) => {
+                        const mine = s.teachers.find((x) => x.teacherId === t.id)!.hours;
+                        const others = s.teachers.filter((x) => x.teacherId && x.teacherId !== t.id).map((x) => teacherName(x.teacherId!));
+                        return (
+                          <p key={`${s.groupId}|${s.subjectId}`} className="mt-1 text-xs text-slate-500">
+                            <span className="font-semibold text-indigo-600">Split</span> · {groupName(s.groupId)} {subjectName(s.subjectId)}: {mine} of {s.total} h,
+                            with {others.join(", ")}
+                          </p>
+                        );
+                      })}
                   </li>
                 );
               })}

@@ -35,7 +35,7 @@ npm run build && npm start
 
 ### How the generator works (`src/lib/scheduler.ts`)
 
-1. **Assign teachers** to each group's subjects, starting with the subjects that have the fewest qualified teachers. **Part-time teachers are filled first, up to their contracted hours.** After that, load is spread across full-time teachers, and keeping the same teacher with the same group is preferred.
+1. **Assign teachers** to each group's subjects, starting with the subjects that have the fewest qualified teachers. A teacher's weekly hours are a **hard limit**: nobody is ever assigned more. When no single teacher has room for all of a subject's hours in a group, the hours are **split** between qualified teachers (as few as possible). Hours that still don't fit stay without a teacher and the generator explains why. **Part-time teachers are filled first, up to their exact contracted hours**, taking hours over from full-time teachers when needed. A fixed teacher keeps the subject up to their limit.
 2. **Place lessons**, hardest first, into slots where the group is free, the teacher is free and the teacher is available. The scoring spreads a subject across the week and keeps group days compact. If a lesson doesn't fit, a repair step moves one blocking lesson somewhere else.
 3. It runs **many seeded attempts** and keeps the best one, so each "New option" gives a different valid timetable.
 4. Anything it can't place goes to the **Unplaced** tray, and the reason is listed under *Generator notes*.

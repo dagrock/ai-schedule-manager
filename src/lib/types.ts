@@ -89,6 +89,11 @@ export interface Schedule {
   lessons: Lesson[];
   /** Hash of the input data this schedule was generated from. */
   sourceHash: string;
+  /**
+   * Hash of the school day settings (Settings > School Day) this schedule was generated from.
+   * Missing on schedules generated before this field existed.
+   */
+  settingsHash?: string;
   warnings: string[];
 }
 

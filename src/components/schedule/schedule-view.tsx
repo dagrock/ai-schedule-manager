@@ -36,8 +36,8 @@ import {
 import { useLookups, useStore } from "@/lib/store";
 import type { Lesson, Recess, Schedule } from "@/lib/types";
 import { computeConflicts, isPlaced, teacherPlacedHours } from "@/lib/conflicts";
-import { scheduleStats, slotStatuses, type SlotStatus } from "@/lib/schedule-helpers";
-import { isTeacherAvailable, sourceHashOf } from "@/lib/scheduler";
+import { outdatedReasons, scheduleStats, slotStatuses, type SlotStatus } from "@/lib/schedule-helpers";
+import { isTeacherAvailable } from "@/lib/scheduler";
 import { DAY_SHORT, periodTimes } from "@/lib/time";
 import { sortGroups, type ViewMode } from "@/lib/export";
 import { useGenerator } from "@/lib/use-generator";
@@ -51,6 +51,7 @@ import { LessonCardView } from "./lesson-card";
 import { LessonDialog } from "./lesson-dialog";
 import { SidePanels } from "./side-panels";
 import { ExportMenu } from "./export-menu";
+import { ReadinessCard } from "./readiness-card";
 
 const collision: CollisionDetection = (args) => {
   const hits = pointerWithin(args);
@@ -64,7 +65,7 @@ export function ScheduleView() {
   const { subjectById, teacherById, groupById } = useLookups();
   const toast = useToast();
   const { confirm, dialog } = useConfirm();
-  const { generate, generating, canGenerate } = useGenerator();
+  const { generate, generating, canGenerate, readiness, blockedReason } = useGenerator();
 
   const schedule = data.schedules.find((s) => s.id === data.activeScheduleId) ?? data.schedules[0] ?? null;
   const groups = useMemo(() => sortGroups(data.groups), [data.groups]);
@@ -131,7 +132,15 @@ export function ScheduleView() {
   const placedHours = useMemo(() => (schedule ? teacherPlacedHours(schedule) : new Map<string, number>()), [schedule]);
   const allStats = useMemo(() => new Map(data.schedules.map((s) => [s.id, scheduleStats(s, ctx)])), [data.schedules, ctx]);
   const stats = schedule ? allStats.get(schedule.id)! : null;
-  const outdated = schedule ? schedule.sourceHash !== sourceHashOf(data.subjects, data.teachers, data.groups) : false;
+  const outdated = schedule ? outdatedReasons(schedule, { ...ctx, time: data.settings.time }) : null;
+  const outdatedWhat =
+    outdated?.data && outdated.settings
+      ? "Subjects, teachers or groups and the school day settings"
+      : outdated?.data
+        ? "Subjects, teachers or groups"
+        : outdated?.settings
+          ? "The school day settings"
+          : null;
 
   const belongs = (l: Lesson) => (mode === "group" ? l.groupId === currentId : l.teacherId === currentId);
   const viewLessons = schedule ? schedule.lessons.filter((l) => belongs(l) && isPlaced(l, schedule)) : [];
@@ -274,9 +283,11 @@ export function ScheduleView() {
             {data.groups.length} groups, {data.teachers.length} teachers and {data.subjects.length} subjects. The generator avoids overlaps, respects
             availability and fills part-time contracts first.
           </p>
-          <Button className="mt-6" onClick={createOption} loading={generating}>
+          <ReadinessCard issues={readiness} className="mt-6 w-full max-w-2xl" />
+          <Button className="mt-6" onClick={createOption} loading={generating} disabled={!!blockedReason}>
             {!generating && <Sparkles className="h-4 w-4" />} {generating ? "Generating…" : "Generate schedule"}
           </Button>
+          {blockedReason && <p className="mt-2 text-sm text-red-600">{blockedReason}</p>}
         </Card>
       </>
     );
@@ -288,10 +299,10 @@ export function ScheduleView() {
         description="Drag lessons to move them — they snap to a slot. Drag the handle on a break to move it between periods."
         actions={
           <>
-            <Button variant="outline" onClick={regenerate} disabled={generating || !canGenerate}>
+            <Button variant="outline" onClick={regenerate} disabled={generating || !!blockedReason} title={blockedReason ?? undefined}>
               <RefreshCw className={cn("h-4 w-4", generating && "animate-spin")} /> Regenerate
             </Button>
-            <Button variant="outline" onClick={createOption} disabled={generating || !canGenerate}>
+            <Button variant="outline" onClick={createOption} disabled={generating || !!blockedReason} title={blockedReason ?? undefined}>
               <CalendarPlus className="h-4 w-4" /> New option
             </Button>
             <ExportMenu ctx={{ schedule, ...ctx, schoolName: data.settings.schoolName }} mode={mode} entityId={currentId} entityLabel={currentLabel} />
@@ -332,13 +343,15 @@ export function ScheduleView() {
         })}
       </div>
 
-      {outdated && (
+      {readiness.length > 0 && <ReadinessCard issues={readiness} className="mb-4" />}
+
+      {outdatedWhat && (
         <div className="mb-4 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 sm:flex-row sm:items-center">
           <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600" />
           <p className="flex-1 text-sm text-amber-800">
-            Subjects, teachers or groups changed since <b>{schedule.name}</b> was generated. Regenerate to include the changes, or keep editing manually.
+            {outdatedWhat} changed since <b>{schedule.name}</b> was generated. Regenerate to include the changes, or keep editing manually.
           </p>
-          <Button size="sm" variant="outline" onClick={regenerate} disabled={!canGenerate}>
+          <Button size="sm" variant="outline" onClick={regenerate} disabled={generating || !!blockedReason} title={blockedReason ?? undefined}>
             <RefreshCw className="h-4 w-4" /> Regenerate
           </Button>
         </div>

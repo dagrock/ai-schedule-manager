@@ -71,6 +71,17 @@ describe.each(SEEDS)("generateSchedule on demo data (seed %i)", (seed) => {
     expect(outside).toEqual([]);
   });
 
+  test("no teacher exceeds weeklyHours", () => {
+    const hours = countBy(result.lessons, (l) => l.teacherId);
+    for (const t of input.teachers) expect(hours.get(t.id) ?? 0).toBeLessThanOrEqual(t.weeklyHours);
+  });
+
+  test("part-time teachers are exactly at their contract", () => {
+    const hours = countBy(result.lessons, (l) => l.teacherId);
+    for (const t of input.teachers.filter((t) => t.employment === "part-time"))
+      expect({ teacher: t.id, hours: hours.get(t.id) ?? 0 }).toEqual({ teacher: t.id, hours: t.weeklyHours });
+  });
+
   test("respects the fixed teacher assignment", () => {
     const fixed = input.groups[0].curriculum[0];
     const lessons = result.lessons.filter((l) => l.groupId === input.groups[0].id && l.subjectId === fixed.subjectId);
@@ -89,12 +100,9 @@ test("different seeds give different schedules", () => {
   expect(a).not.toEqual(b);
 });
 
-// KNOWN BUG — target of the next task. Remove `.fails` once fixed.
 // Without Ana, Carlos is the only Math/CS teacher. Math (6 groups x 6 h) + CS (6 x 1 h) = 42 h,
-// against his 25 h weeklyHours. Today the generator falls back to "assign anyway" in step 1
-// (`fits.length ? fits : options`) and gives Carlos all 42 h; it only adds a warning.
-// The expected behavior is that no teacher is assigned above weeklyHours.
-test.fails("removing a teacher never pushes another teacher over weeklyHours", () => {
+// against his 25 h weeklyHours. He gets 25 h; the rest stays without a teacher, with a warning.
+test("removing a teacher never pushes another teacher over weeklyHours", () => {
   const input = demoInput(1);
   input.teachers = input.teachers.filter((t) => t.id !== "t_ana");
   input.groups = input.groups.map((g) => ({
@@ -109,4 +117,6 @@ test.fails("removing a teacher never pushes another teacher over weeklyHours", (
     .map((t) => `${t.id}: ${hours.get(t.id)} h > ${t.weeklyHours} h`);
 
   expect(over).toEqual([]);
+  expect(result.lessons.filter((l) => l.teacherId === null)).toHaveLength(42 - 25);
+  expect(result.warnings.some((w) => w.includes("have no teacher") && w.includes("Carlos Rivera (25/25 h)"))).toBe(true);
 });

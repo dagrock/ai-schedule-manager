@@ -1,0 +1,3 @@
+# Scenarios that are allowed to have no test yet, one ID per line.
+# Add a short reason after "#". This list should only shrink:
+# the check fails if a listed scenario already has a test.

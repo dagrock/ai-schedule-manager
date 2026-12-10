@@ -7,7 +7,10 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "typecheck": "next typegen && tsc --noEmit",
+    "check:scenarios": "node scripts/check-scenarios.mjs",
+    "ci": "npm run typecheck && npm run lint && npm test && npm run check:scenarios"
   },
   "dependencies": {
     "@dnd-kit/core": "6.3.1",

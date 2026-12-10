@@ -26,12 +26,12 @@ describe.each(SEEDS)("generateSchedule on demo data (seed %i)", (seed) => {
   const input = demoInput(seed);
   const result = generateSchedule(input);
 
-  test("places every lesson", () => {
+  test("US-006-S01: places every lesson", () => {
     expect(result.unplaced).toBe(0);
     expect(placed(result.lessons)).toHaveLength(result.lessons.length);
   });
 
-  test("every lesson in the curriculum exists exactly once (group x subject x hours)", () => {
+  test("US-006-S02: every lesson in the curriculum exists exactly once (group x subject x hours)", () => {
     const expected = new Map<string, number>();
     for (const g of input.groups)
       for (const c of g.curriculum) expected.set(`${g.id}|${c.subjectId}`, c.hoursPerWeek);
@@ -41,19 +41,19 @@ describe.each(SEEDS)("generateSchedule on demo data (seed %i)", (seed) => {
     expect(new Set(result.lessons.map((l) => l.id)).size).toBe(result.lessons.length);
   });
 
-  test("no group is in two places at the same day and period", () => {
+  test("US-006-S03: no group is in two places at the same day and period", () => {
     const counts = countBy(placed(result.lessons), (l) => `${l.groupId}|${l.day}|${l.period}`);
     const clashes = [...counts].filter(([, n]) => n > 1);
     expect(clashes).toEqual([]);
   });
 
-  test("no teacher is in two places at the same day and period", () => {
+  test("US-006-S04: no teacher is in two places at the same day and period", () => {
     const counts = countBy(placed(result.lessons), (l) => (l.teacherId ? `${l.teacherId}|${l.day}|${l.period}` : null));
     const clashes = [...counts].filter(([, n]) => n > 1);
     expect(clashes).toEqual([]);
   });
 
-  test("part-time teachers are only placed inside their availability", () => {
+  test("US-006-S05: part-time teachers are only placed inside their availability", () => {
     // Checked independently of isTeacherAvailable so the test does not share the generator's logic.
     const times = periodTimes(input.time);
     const byId = new Map(input.teachers.map((t) => [t.id, t]));
@@ -71,30 +71,30 @@ describe.each(SEEDS)("generateSchedule on demo data (seed %i)", (seed) => {
     expect(outside).toEqual([]);
   });
 
-  test("no teacher exceeds weeklyHours", () => {
+  test("US-007-S01: no teacher exceeds weeklyHours", () => {
     const hours = countBy(result.lessons, (l) => l.teacherId);
     for (const t of input.teachers) expect(hours.get(t.id) ?? 0).toBeLessThanOrEqual(t.weeklyHours);
   });
 
-  test("part-time teachers are exactly at their contract", () => {
+  test("US-007-S04: part-time teachers are exactly at their contract", () => {
     const hours = countBy(result.lessons, (l) => l.teacherId);
     for (const t of input.teachers.filter((t) => t.employment === "part-time"))
       expect({ teacher: t.id, hours: hours.get(t.id) ?? 0 }).toEqual({ teacher: t.id, hours: t.weeklyHours });
   });
 
-  test("respects the fixed teacher assignment", () => {
+  test("US-006-S06: respects the fixed teacher assignment", () => {
     const fixed = input.groups[0].curriculum[0];
     const lessons = result.lessons.filter((l) => l.groupId === input.groups[0].id && l.subjectId === fixed.subjectId);
     expect(lessons.length).toBe(fixed.hoursPerWeek);
     expect(lessons.every((l) => l.teacherId === fixed.teacherId)).toBe(true);
   });
 
-  test("the same seed gives the same result", () => {
+  test("US-006-S07: the same seed gives the same result", () => {
     expect(generateSchedule(demoInput(seed))).toEqual(result);
   });
 });
 
-test("different seeds give different schedules", () => {
+test("US-006-S08: different seeds give different schedules", () => {
   const a = generateSchedule(demoInput(1)).lessons.map((l) => [l.day, l.period]);
   const b = generateSchedule(demoInput(2)).lessons.map((l) => [l.day, l.period]);
   expect(a).not.toEqual(b);
@@ -102,7 +102,7 @@ test("different seeds give different schedules", () => {
 
 // Without Ana, Carlos is the only Math/CS teacher. Math (6 groups x 6 h) + CS (6 x 1 h) = 42 h,
 // against his 25 h weeklyHours. He gets 25 h; the rest stays without a teacher, with a warning.
-test("removing a teacher never pushes another teacher over weeklyHours", () => {
+test("US-007-S03: removing a teacher never pushes another teacher over weeklyHours", () => {
   const input = demoInput(1);
   input.teachers = input.teachers.filter((t) => t.id !== "t_ana");
   input.groups = input.groups.map((g) => ({

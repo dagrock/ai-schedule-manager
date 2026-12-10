@@ -62,7 +62,7 @@ function scheduleOf(lessons: Lesson[]): Schedule {
 const kinds = (lessons: Lesson[]) => computeConflicts(scheduleOf(lessons), ctx).conflicts.map((c) => c.kind);
 
 describe("computeConflicts", () => {
-  test("a valid schedule has no conflicts", () => {
+  test("US-010-S10: a valid schedule has no conflicts", () => {
     const lessons = [
       lesson({ groupId: "g1", subjectId: "math", teacherId: "ft", day: MON, period: 0 }),
       lesson({ groupId: "g2", subjectId: "math", teacherId: "ft", day: MON, period: 1 }),
@@ -76,7 +76,7 @@ describe("computeConflicts", () => {
     expect(report.byLesson.size).toBe(0);
   });
 
-  test("group-overlap: one group has two lessons in the same slot", () => {
+  test("US-010-S02: group-overlap: one group has two lessons in the same slot", () => {
     const a = lesson({ groupId: "g1", subjectId: "math", teacherId: "ft", day: MON, period: 0 });
     const b = lesson({ groupId: "g1", subjectId: "art", teacherId: "pt", day: MON, period: 0 });
     const { conflicts } = computeConflicts(scheduleOf([a, b]), ctx);
@@ -85,7 +85,7 @@ describe("computeConflicts", () => {
     expect(conflicts[0].message).toBe("1st A has 2 classes at Mon P1");
   });
 
-  test("teacher-overlap: one teacher has two lessons in the same slot", () => {
+  test("US-010-S03: teacher-overlap: one teacher has two lessons in the same slot", () => {
     const a = lesson({ groupId: "g1", subjectId: "math", teacherId: "ft", day: TUE, period: 3 });
     const b = lesson({ groupId: "g2", subjectId: "math", teacherId: "ft", day: TUE, period: 3 });
     const { conflicts } = computeConflicts(scheduleOf([a, b]), ctx);
@@ -94,7 +94,7 @@ describe("computeConflicts", () => {
     expect(conflicts[0].message).toBe("Full Timer is double-booked at Tue P4");
   });
 
-  test("teacher-unavailable: part-time teacher on a day they do not work", () => {
+  test("US-010-S04: teacher-unavailable: part-time teacher on a day they do not work", () => {
     const l = lesson({ groupId: "g1", subjectId: "art", teacherId: "pt", day: TUE, period: 0 });
     const { conflicts } = computeConflicts(scheduleOf([l]), ctx);
     expect(conflicts).toEqual([
@@ -102,14 +102,14 @@ describe("computeConflicts", () => {
     ]);
   });
 
-  test("teacher-unavailable: part-time teacher outside their hours on a working day", () => {
+  test("US-010-S05: teacher-unavailable: part-time teacher outside their hours on a working day", () => {
     // P2 is 09:20–10:10, after the 09:15 end of availability.
     expect(kinds([lesson({ groupId: "g1", subjectId: "art", teacherId: "pt", day: MON, period: 2 })])).toEqual([
       "teacher-unavailable",
     ]);
   });
 
-  test("teacher-unqualified: teacher does not teach the subject", () => {
+  test("US-010-S06: teacher-unqualified: teacher does not teach the subject", () => {
     const l = lesson({ groupId: "g1", subjectId: "art", teacherId: "ft" });
     const { conflicts } = computeConflicts(scheduleOf([l]), ctx);
     expect(conflicts).toEqual([
@@ -117,7 +117,7 @@ describe("computeConflicts", () => {
     ]);
   });
 
-  test("missing-teacher: lesson has no teacher", () => {
+  test("US-010-S07: missing-teacher: lesson has no teacher", () => {
     const l = lesson({ groupId: "g1", subjectId: "math", teacherId: null });
     const { conflicts } = computeConflicts(scheduleOf([l]), ctx);
     expect(conflicts).toEqual([
@@ -125,7 +125,7 @@ describe("computeConflicts", () => {
     ]);
   });
 
-  test("missing-teacher: lesson's teacher was deleted", () => {
+  test("US-010-S08: missing-teacher: lesson's teacher was deleted", () => {
     const l = lesson({ groupId: "g1", subjectId: "math", teacherId: "gone" });
     const { conflicts } = computeConflicts(scheduleOf([l]), ctx);
     expect(conflicts).toEqual([
@@ -133,7 +133,7 @@ describe("computeConflicts", () => {
     ]);
   });
 
-  test("one lesson can have several conflicts at once", () => {
+  test("US-010-S09: one lesson can have several conflicts at once", () => {
     // Part-time art teacher teaching math on Tuesday: unavailable and unqualified.
     expect(kinds([lesson({ groupId: "g1", subjectId: "math", teacherId: "pt", day: TUE, period: 0 })])).toEqual([
       "teacher-unavailable",
@@ -141,7 +141,7 @@ describe("computeConflicts", () => {
     ]);
   });
 
-  test("unplaced lessons and lessons outside the grid are ignored", () => {
+  test("US-010-S11: unplaced lessons and lessons outside the grid are ignored", () => {
     const lessons = [
       lesson({ groupId: "g1", subjectId: "math", teacherId: null, day: null, period: null }),
       lesson({ groupId: "g1", subjectId: "math", teacherId: null, day: 5, period: 0 }), // Saturday not in days

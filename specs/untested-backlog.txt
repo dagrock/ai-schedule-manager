@@ -1,3 +1,15 @@
 # Scenarios that are allowed to have no test yet, one ID per line.
 # Add a short reason after "#". This list should only shrink:
 # the check fails if a listed scenario already has a test.
+US-002-S03 # UI: needs a component test
+US-010-S01 # UI: drag and drop, needs a browser test
+US-012-S01 # UI: settings page
+US-012-S02 # UI: grid recess drag
+US-013-S01 # UI: schedule options
+US-013-S02 # UI: regenerate
+US-014-S01 # export writes a file in the browser
+US-014-S02 # export writes a file in the browser
+US-014-S03 # export writes a file in the browser
+US-015-S01 # needs browser storage
+US-015-S02 # needs browser storage
+US-015-S03 # UI: data export and import

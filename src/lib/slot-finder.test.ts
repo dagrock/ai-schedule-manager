@@ -43,7 +43,7 @@ const schedule = (lessons: Lesson[]): Schedule => ({
 const keys = (slots: { day: number; period: number }[]) => slots.map((s) => `${s.day}:${s.period}`);
 
 describe("findFreeSlots", () => {
-  it("skips slots where the group or the teacher is busy", () => {
+  it("US-011-S01: skips slots where the group or the teacher is busy", () => {
     const s = schedule([
       lesson("x", "g1", "t1", null, null),
       lesson("g", "g1", "t2", 0, 0), // group busy Mon P1
@@ -55,18 +55,18 @@ describe("findFreeSlots", () => {
     expect(free).toHaveLength(6);
   });
 
-  it("skips slots outside a part-time teacher's availability", () => {
+  it("US-011-S02: skips slots outside a part-time teacher's availability", () => {
     const pt = teacher("t1", { employment: "part-time", availability: { days: [1], start: "08:00", end: "10:00" } });
     const s = schedule([lesson("x", "g1", "t1", null, null)]);
     expect(keys(findFreeSlots(s.lessons[0], s, [pt])).sort()).toEqual(["1:0", "1:1"]);
   });
 
-  it("never suggests the lesson's own slot", () => {
+  it("US-011-S03: never suggests the lesson's own slot", () => {
     const s = schedule([lesson("x", "g1", "t1", 0, 0)]);
     expect(keys(findFreeSlots(s.lessons[0], s, [teacher("t1")]))).not.toContain("0:0");
   });
 
-  it("ranks slots that keep the day compact and spread the subject first", () => {
+  it("US-011-S04: ranks slots that keep the day compact and spread the subject first", () => {
     const s = schedule([
       lesson("x", "g1", "t1", null, null),
       lesson("a", "g1", "t2", 0, 0, "art"),
@@ -79,7 +79,7 @@ describe("findFreeSlots", () => {
     expect(best.notes).toContain("Fills a gap");
   });
 
-  it("returns nothing when the week is full", () => {
+  it("US-011-S05: returns nothing when the week is full", () => {
     const busy = [0, 1].flatMap((d) => [0, 1, 2, 3].map((p) => lesson(`b${d}${p}`, "g1", "t2", d, p)));
     const s = schedule([lesson("x", "g1", "t1", null, null), ...busy]);
     expect(findFreeSlots(s.lessons[0], s, [teacher("t1"), teacher("t2")])).toEqual([]);
@@ -87,7 +87,7 @@ describe("findFreeSlots", () => {
 });
 
 describe("swapLessons", () => {
-  it("swaps day and period and leaves everything else alone", () => {
+  it("US-011-S06: swaps day and period and leaves everything else alone", () => {
     const s = schedule([lesson("a", "g1", "t1", 0, 0), lesson("b", "g1", "t2", 1, 3), lesson("c", "g1", "t1", 1, 1)]);
     const out = swapLessons(s, "a", "b");
     expect(out.lessons.find((l) => l.id === "a")).toMatchObject({ day: 1, period: 3, teacherId: "t1" });
@@ -95,7 +95,7 @@ describe("swapLessons", () => {
     expect(out.lessons.find((l) => l.id === "c")).toEqual(s.lessons[2]);
   });
 
-  it("can swap with an unplaced lesson", () => {
+  it("US-011-S07: can swap with an unplaced lesson", () => {
     const s = schedule([lesson("a", "g1", "t1", null, null), lesson("b", "g1", "t2", 1, 2)]);
     const out = swapLessons(s, "a", "b");
     expect(out.lessons[0]).toMatchObject({ day: 1, period: 2 });
@@ -113,7 +113,7 @@ describe("swapLessons", () => {
 describe("placeUnplaced", () => {
   const teachers = [teacher("t1"), teacher("t2")];
 
-  it("places every lesson that has a free slot, without conflicts", () => {
+  it("US-011-S08: places every lesson that has a free slot, without conflicts", () => {
     const s = schedule([lesson("a", "g1", "t1", null, null), lesson("b", "g1", "t1", null, null), lesson("c", "g2", "t1", null, null)]);
     const res = placeUnplaced(s, teachers);
     expect(res).toMatchObject({ placed: 3, remaining: 0 });
@@ -121,7 +121,7 @@ describe("placeUnplaced", () => {
     expect(computeConflicts(res.schedule, { subjects: [], teachers, groups: [] }).conflicts.filter((c) => c.kind !== "missing-teacher")).toEqual([]);
   });
 
-  it("moves one blocking lesson to make room when needed", () => {
+  it("US-011-S09: moves one blocking lesson to make room when needed", () => {
     // t1 is part-time and only free Mon P1, where group g1 already has a class with t2.
     const pt = teacher("t1", { employment: "part-time", availability: { days: [0], start: "08:00", end: "09:00" } });
     const s = schedule([lesson("x", "g1", "t1", null, null), lesson("blocker", "g1", "t2", 0, 0)]);
@@ -131,13 +131,13 @@ describe("placeUnplaced", () => {
     expect(isPlaced(res.schedule.lessons.find((l) => l.id === "blocker")!, res.schedule)).toBe(true);
   });
 
-  it("leaves lessons in the tray when nothing fits", () => {
+  it("US-011-S10: leaves lessons in the tray when nothing fits", () => {
     const busy = [0, 1].flatMap((d) => [0, 1, 2, 3].map((p) => lesson(`b${d}${p}`, "g1", "t2", d, p)));
     const s = schedule([lesson("x", "g1", "t1", null, null), ...busy]);
     expect(placeUnplaced(s, teachers)).toMatchObject({ placed: 0, remaining: 1, moved: 0 });
   });
 
-  it("puts back lessons removed from a generated demo schedule", () => {
+  it("US-011-S11: puts back lessons removed from a generated demo schedule", () => {
     const data = demoData();
     const gen = generateSchedule({ ...data, time: data.settings.time, seed: 42 });
     const unplaceIds = new Set(gen.lessons.filter((l) => l.day !== null).slice(0, 10).map((l) => l.id));
